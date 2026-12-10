@@ -31,7 +31,7 @@ export async function POST(request: Request) {
     // Check-ins also clear files no message points to (e.g. the upload of a message the
     // blacklist refused), at most every 30 minutes.
     await maybeSweepOrphanMedia().catch(err => console.error('WhatsApp orphan sweep failed:', err));
-    return NextResponse.json({ success: true, ...result });
+    return NextResponse.json({ success: true, stored: result.stored, skipped: result.skipped });
   } catch (error) {
     console.error('WhatsApp ingest failed:', error);
     return NextResponse.json({ error: 'ingest failed' }, { status: 500 });

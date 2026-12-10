@@ -186,7 +186,7 @@ export default function WhatsAppScreen({ onBlacklistChange }: { onBlacklistChang
           <div className="flex justify-center py-10"><Loader2 className="animate-spin text-white/40" /></div>
         ) : shown.length === 0 ? (
           <p className="px-4 py-10 text-center text-[12px] leading-6 text-white/40">
-            {search ? 'نتیجه‌ای پیدا نشد' : total > 0 ? 'این صفحه خالی است' : 'هنوز پیامی از واتس‌اپ دفتر نرسیده است. وضعیت اتصال در «تنظیمات» دیده می‌شود.'}
+            {search ? 'نتیجه‌ای پیدا نشد' : total > 0 ? 'این صفحه خالی است' : 'هنوز پیامی از واتس‌اپ نرسیده است. وضعیت اتصال در «تنظیمات» دیده می‌شود.'}
           </p>
         ) : (
           <ul aria-busy={listLoading} className={`divide-y divide-white/5 transition-opacity ${listLoading ? 'pointer-events-none opacity-50' : ''}`}>

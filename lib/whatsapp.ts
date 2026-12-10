@@ -29,7 +29,17 @@ export async function getSyncStatus() {
     .eq('id', 1)
     .maybeSingle();
   if (error) throw error;
+  // the 360dialog webhook's last delivery; read apart so Settings still works
+  // before supabase_migration_whatsapp_360dialog.sql adds these columns
+  const hook = await supabase
+    .from('whatsapp_sync')
+    .select('webhook_last_at, webhook_last_count')
+    .eq('id', 1)
+    .maybeSingle();
   return {
+    webhookReady: !hook.error, // false until the 360dialog migration has run
+    webhookLastAt: hook.error ? null : hook.data?.webhook_last_at ?? null,
+    webhookLastCount: hook.error ? null : hook.data?.webhook_last_count ?? null,
     connected: !!data?.token_hash,
     tokenCreated: data?.token_created ?? null,
     lastSeenAt: data?.last_seen_at ?? null,
@@ -106,10 +116,10 @@ export function cleanMessage(raw: any): IncomingMessage | null {
 }
 
 /** Stores a batch; blacklisted numbers are dropped. Returns how many were kept. */
-export async function ingest(rawMessages: unknown[]): Promise<{ stored: number; skipped: number }> {
+export async function ingest(rawMessages: unknown[]): Promise<{ stored: number; skipped: number; ids: string[] }> {
   const blocked = await getBlacklistKeys({ strict: true }); // never ingest when the blacklist can't be read
   const rows = rawMessages.slice(0, MAX_BATCH).map(cleanMessage).filter((m): m is IncomingMessage => !!m && !blocked.has(m.chat_key));
-  let stored = 0;
+  let ids: string[] = [];
   if (rows.length) {
     // ignoreDuplicates: the agent only moves forward, so an existing message id is never
     // re-sent legitimately; refusing to overwrite stops a stolen token rewriting history.
@@ -120,9 +130,10 @@ export async function ingest(rawMessages: unknown[]): Promise<{ stored: number; 
       .upsert(rows, { onConflict: 'id', ignoreDuplicates: true })
       .select('id');
     if (error) throw error;
-    stored = (data || []).length;
+    ids = (data || []).map(r => r.id);
   }
-  return { stored, skipped: Math.min(rawMessages.length, MAX_BATCH) - stored };
+  const stored = ids.length;
+  return { stored, skipped: Math.min(rawMessages.length, MAX_BATCH) - stored, ids };
 }
 
 /** SHA-256 of each blacklisted key, so the agent can match numbers without the panel handing out the private list. */
