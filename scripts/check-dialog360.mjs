@@ -1,6 +1,6 @@
 // Self-check for lib/dialog360.ts. Run: node --experimental-strip-types scripts/check-dialog360.mjs
 import assert from 'node:assert';
-import { parseWebhook, dialog360MediaUrl, mediaFileName } from '../lib/dialog360.ts';
+import { parseWebhook, dialog360MediaUrl, mediaFileName, worthSaving, isOneOff } from '../lib/dialog360.ts';
 
 const envelope = (field, value) => ({ object: 'whatsapp_business_account', entry: [{ id: 'WABA', changes: [{ field, value }] }] });
 
@@ -107,5 +107,25 @@ for (const bad of ['https://evil.example/whatsapp_business/attachments/?mid=1', 
 assert.equal(mediaFileName({ media_name: 'contract.pdf', media_mime: null, kind: 'document' }), 'contract.pdf');
 assert.equal(mediaFileName({ media_name: null, media_mime: 'audio/ogg; codecs=opus', kind: 'voice' }), 'voice.ogg');
 assert.equal(mediaFileName({ media_name: 'noext', media_mime: 'text/html', kind: 'document' }), 'document.bin');
+
+// 10. what the inbox saves first, and what it keeps after import
+{
+  const statuses = envelope('messages', { statuses: [{ id: 'x', status: 'read' }] });
+  const inbound = envelope('messages', { messages: [{ from: '96891234567', id: 'a', timestamp: '1', type: 'text', text: { body: 'x' } }] });
+  const history = { event: 'history', data: { history: [] } };
+  const contacts = { event: 'smb_app_state_sync', data: { state_sync: [] } };
+  const echo = envelope('smb_message_echoes', { message_echoes: [] });
+  const unknown = { something: 'new' };
+  assert.equal(worthSaving(statuses), false);
+  assert.equal(worthSaving({ object: 'whatsapp_business_account', entry: [] }), false); // register-script probe
+  for (const p of [inbound, history, contacts, echo, unknown]) assert.equal(worthSaving(p), true);
+  assert.equal(isOneOff(inbound), false);
+  assert.equal(isOneOff(echo), false);
+  assert.equal(isOneOff(contacts), false); // repeats when contacts change
+  for (const p of [history, unknown, envelope('history', { history: [] }), envelope('account_update', {})]) assert.equal(isOneOff(p), true);
+  assert.equal(worthSaving(envelope('account_update', {})), true);
+  // an error-only messages change carries nothing to store
+  assert.equal(worthSaving(envelope('messages', { errors: [{ code: 1 }] })), false);
+}
 
 console.log('dialog360 ok');

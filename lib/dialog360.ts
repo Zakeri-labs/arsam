@@ -74,6 +74,26 @@ export function changesOf(payload: any): Change[] {
   return out;
 }
 
+/** True for calls worth saving: anything but delivery-status-only callbacks and empty test calls. */
+export function worthSaving(payload: any): boolean {
+  if (Array.isArray(payload?.entry) && payload.entry.length === 0) return false; // empty test call
+  const changes = changesOf(payload);
+  if (!changes.length) return true; // a shape we do not know: keep it rather than lose it
+  return changes.some(c => c.field !== 'messages' || (Array.isArray(c.value?.messages) && c.value.messages.length > 0));
+}
+
+const HANDLED_FIELDS = new Set(['messages', 'smb_message_echoes', 'history', 'smb_app_state_sync']);
+
+/**
+ * Calls whose original is kept after import: the one-off history, and any shape or
+ * field we do not handle (so it is not lost if it turns out to matter). Contacts
+ * syncs repeat whenever the phone's contacts change, so they are not kept.
+ */
+export function isOneOff(payload: any): boolean {
+  const changes = changesOf(payload);
+  return !changes.length || changes.some(c => c.field === 'history' || !HANDLED_FIELDS.has(c.field));
+}
+
 /** Text shown for a message: its text, caption, or a short stand-in for non-media types. */
 function bodyOf(m: any): string | null {
   const type = s(m?.type, 40);

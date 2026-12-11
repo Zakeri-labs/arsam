@@ -13,8 +13,10 @@ import { dialog360MediaUrl, mediaFileName, parseWebhook, type ParsedMessage } fr
 //   WHATSAPP_WEBHOOK_SECRET  a long random string; 360dialog sends it back in the
 //                            X-Webhook-Secret header (set by scripts/register-360dialog-webhook.mjs)
 //
-// Order of work: messages are stored first and the webhook answers; media files are
-// fetched afterwards (route.ts, after()), so a slow download can never cost a message.
+// Order of work (route.ts + lib/dialog360-inbox.ts): the raw call is saved to the
+// private whatsapp-inbox bucket and answered 200 at once; messages are stored after
+// that, then media files are fetched, so neither the database nor a slow download
+// can make 360dialog count a call as failed.
 
 export const DIALOG360_HOST = 'waba-v2.360dialog.io';
 export const SECRET_HEADER = 'x-webhook-secret';
@@ -24,7 +26,7 @@ export const MAX_BODY_BYTES = 4.5 * 1024 * 1024;
 
 const MAX_MEDIA_BYTES = 50 * 1024 * 1024; // same cap as the whatsapp-media bucket
 const MEDIA_TIMEOUT_MS = 15_000;
-const MEDIA_BUDGET_MS = 45_000; // within the route's maxDuration
+const MEDIA_BUDGET_MS = 30_000; // within the route's maxDuration, after the payloads themselves
 const MEDIA_PARALLEL = 4;
 
 export function apiKey(): string {
@@ -47,10 +49,13 @@ export function verifyWebhook(request: Request): boolean {
   return timingSafeEqual(sha256(given), sha256(secret));
 }
 
-/** The JSON body, or undefined past MAX_BODY_BYTES; null when it is not JSON. */
-export async function readJsonLimited(request: Request): Promise<unknown | null | undefined> {
+/**
+ * The body as received and parsed: undefined past MAX_BODY_BYTES; payload null when
+ * it is not JSON. The raw bytes are what the inbox saves before anything else.
+ */
+export async function readBodyLimited(request: Request): Promise<{ raw: Buffer; payload: unknown } | undefined> {
   if (Number(request.headers.get('content-length') || 0) > MAX_BODY_BYTES) return undefined;
-  if (!request.body) return null;
+  if (!request.body) return { raw: Buffer.alloc(0), payload: null };
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -64,10 +69,11 @@ export async function readJsonLimited(request: Request): Promise<unknown | null 
     }
     chunks.push(value);
   }
+  const raw = Buffer.concat(chunks);
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return { raw, payload: JSON.parse(raw.toString('utf8')) };
   } catch {
-    return null;
+    return { raw, payload: null };
   }
 }
 
@@ -130,14 +136,19 @@ async function storeMedia(msg: ParsedMessage, key: string, deadline: number): Pr
  * a time budget, and attaches them. A file that cannot be fetched leaves its
  * message as it is; the inbox shows it as "(voice without file)".
  */
-export async function fetchPendingMedia(pending: ParsedMessage[]): Promise<void> {
+export async function fetchPendingMedia(pending: ParsedMessage[], until?: number): Promise<void> {
   if (!pending.length) return;
   const key = apiKey();
   if (!key) {
     console.error('360dialog: D360_API_KEY is not set; %d media files not downloaded', pending.length);
     return;
   }
-  const deadline = Date.now() + MEDIA_BUDGET_MS;
+  // never past the invocation's own end (until), so a cut-off run does not hang mid-upload
+  const deadline = Math.min(Date.now() + MEDIA_BUDGET_MS, until ?? Infinity);
+  if (deadline - Date.now() < 3_000) {
+    console.warn('360dialog: no time left for %d media files', pending.length);
+    return;
+  }
   let next = 0;
   let attached = 0;
   const worker = async () => {
