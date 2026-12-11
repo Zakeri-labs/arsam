@@ -246,12 +246,16 @@ interface SyncStatus {
   lastSeenAt: string | null;
   lastBatch: number | null;
   agentInfo: string | null;
+  webhookReady?: boolean;
+  webhookLastAt?: string | null;
+  webhookLastCount?: number | null;
 }
 
 const faDateTime = (iso: string) =>
   new Date(iso).toLocaleString('fa-IR', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-// Office WhatsApp agent (windows-agent/): status and its access key.
+// WhatsApp sources of the inbox: the business number through 360dialog (webhook,
+// status only) and the office WhatsApp agent (windows-agent/: status and its access key).
 function WhatsAppSection() {
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [failed, setFailed] = useState(false);
@@ -299,15 +303,18 @@ function WhatsAppSection() {
 
   const seenMinutes = status?.lastSeenAt ? (Date.now() - new Date(status.lastSeenAt).getTime()) / 60000 : null;
   const live = seenMinutes !== null && seenMinutes < 20;
+  // the business number counts as receiving while something arrived in the last 3 days
+  const hookDays = status?.webhookLastAt ? (Date.now() - new Date(status.webhookLastAt).getTime()) / 86400000 : null;
+  const hookLive = hookDays !== null && hookDays < 3;
 
   return (
     <div className="rounded-2xl border border-white/10 bg-[#0b172a] p-4 shadow-lg sm:p-5">
       <div className="mb-4 flex items-start gap-2.5">
         <MessageCircle size={17} className="mt-0.5 shrink-0 text-emerald-300" />
         <div>
-          <h3 className="text-[13px] font-black">اتصال واتس‌اپ دفتر</h3>
+          <h3 className="text-[13px] font-black">اتصال واتس‌اپ</h3>
           <p className="mt-1 text-[11px] leading-5 text-white/50">
-            برنامه‌ی کوچکی روی سیستم ویندوز دفتر، هر چند دقیقه پیام‌ها، ویس‌ها و فایل‌های تازه‌ی واتس‌اپ را می‌خواند و به «صندوق واتس‌اپ» می‌فرستد. شماره‌های لیست سیاه فرستاده نمی‌شوند.
+            پیام‌هایی که به شماره‌ی واتس‌اپ بیزینس می‌رسند (از راه 360dialog)، بی‌درنگ در «صندوق واتس‌اپ» دیده می‌شوند. اگر برنامه‌ی دفتر روی سیستم ویندوز نصب باشد، پیام‌های واتس‌اپ دفتر را هم هر چند دقیقه به صندوق می‌آورد. پیام شماره‌های لیست سیاه از هیچ‌کدام از این دو راه ذخیره نمی‌شود.
           </p>
         </div>
       </div>
@@ -322,7 +329,21 @@ function WhatsAppSection() {
       ) : (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
-            <span className={`rounded-full border px-2.5 py-0.5 font-bold ${live ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-white/15 bg-white/5 text-white/60'}`}>
+            <span className="font-bold text-white/70">شماره‌ی واتس‌اپ بیزینس:</span>
+            <span className={`whitespace-nowrap rounded-full border px-2.5 py-0.5 font-bold ${hookLive ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-white/15 bg-white/5 text-white/60'}`}>
+              {status.webhookReady === false ? 'آماده نشده' : hookLive ? 'پیام می‌رسد' : status.webhookLastAt ? 'چند روز است پیامی نرسیده' : 'هنوز پیامی از این راه نرسیده'}
+            </span>
+            {status.webhookLastAt && (
+              <span className="whitespace-nowrap text-white/50">آخرین دریافت: {faDateTime(status.webhookLastAt)}</span>
+            )}
+            {status.webhookReady !== false && !status.webhookLastAt && (
+              <span className="text-white/40">اگر به شماره‌ی بیزینس پیام داده‌اید و این‌جا تغییر نکرد، اتصال را بررسی کنید.</span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3 text-[11.5px]">
+            <span className="font-bold text-white/70">برنامه‌ی سیستم دفتر:</span>
+            <span className={`whitespace-nowrap rounded-full border px-2.5 py-0.5 font-bold ${live ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-white/15 bg-white/5 text-white/60'}`}>
               {!status.connected ? 'وصل نشده' : live ? 'وصل است' : status.lastSeenAt ? 'قطع است' : 'منتظر اولین اتصال'}
             </span>
             {status.lastSeenAt && (
