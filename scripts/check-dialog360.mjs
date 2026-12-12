@@ -1,6 +1,6 @@
 // Self-check for lib/dialog360.ts. Run: node --experimental-strip-types scripts/check-dialog360.mjs
 import assert from 'node:assert';
-import { parseWebhook, dialog360MediaUrl, mediaFileName } from '../lib/dialog360.ts';
+import { parseWebhook, dialog360MediaUrl, mediaFileName, worthSaving, isOneOff } from '../lib/dialog360.ts';
 
 const envelope = (field, value) => ({ object: 'whatsapp_business_account', entry: [{ id: 'WABA', changes: [{ field, value }] }] });
 
@@ -108,4 +108,43 @@ assert.equal(mediaFileName({ media_name: 'contract.pdf', media_mime: null, kind:
 assert.equal(mediaFileName({ media_name: null, media_mime: 'audio/ogg; codecs=opus', kind: 'voice' }), 'voice.ogg');
 assert.equal(mediaFileName({ media_name: 'noext', media_mime: 'text/html', kind: 'document' }), 'document.bin');
 
+// 10. what the inbox saves first, and what it keeps after import
+{
+  const statuses = envelope('messages', { statuses: [{ id: 'x', status: 'read' }] });
+  const inbound = envelope('messages', { messages: [{ from: '96891234567', id: 'a', timestamp: '1', type: 'text', text: { body: 'x' } }] });
+  const history = { event: 'history', data: { history: [] } };
+  const contacts = { event: 'smb_app_state_sync', data: { state_sync: [] } };
+  const echo = envelope('smb_message_echoes', { message_echoes: [] });
+  const unknown = { something: 'new' };
+  assert.equal(worthSaving(statuses), false);
+  assert.equal(worthSaving({ object: 'whatsapp_business_account', entry: [] }), false); // register-script probe
+  for (const p of [inbound, history, contacts, echo, unknown]) assert.equal(worthSaving(p), true);
+  assert.equal(isOneOff(inbound), false);
+  assert.equal(isOneOff(echo), false);
+  assert.equal(isOneOff(contacts), false); // repeats when contacts change
+  for (const p of [history, unknown, envelope('history', { history: [] }), envelope('account_update', {})]) assert.equal(isOneOff(p), true);
+  assert.equal(worthSaving(envelope('account_update', {})), true);
+  // an error-only messages change carries nothing to store
+  assert.equal(worthSaving(envelope('messages', { errors: [{ code: 1 }] })), false);
+}
+
 console.log('dialog360 ok');
+
+// 11. history media: placeholder first, the file in a later call
+{
+  const at = { id: 'wamid.P', timestamp: '1765350000' };
+  const history = value => parseWebhook(envelope('history', { metadata: { display_phone_number: '968 9452 1746' }, ...value }));
+  const [p] = history({ history: [{ threads: [{ id: '96891234567', messages: [{ ...at, from: '96891234567', type: 'media_placeholder' }] }] }] }).messages;
+  assert.equal(p.kind, 'other');
+  assert.equal(p.media_id, null);
+  const image = { ...at, type: 'image', image: { id: '555', mime_type: 'image/jpeg' } };
+  const [inbound] = history({ messages: [{ ...image, from: '96891234567' }] }).messages;
+  assert.deepEqual([inbound.id, inbound.phone, inbound.from_me, inbound.media_id, inbound.history], ['wamid.P', '96891234567', false, '555', true]);
+  const [echo] = history({ message_echoes: [{ ...image, from: '96894521746', to: '96891234567' }] }).messages;
+  assert.deepEqual([echo.phone, echo.from_me], ['96891234567', true]);
+  // ours, without "to": still parsed, so the placeholder can be completed by id
+  const [ours] = history({ messages: [{ ...image, from: '96894521746' }] }).messages;
+  assert.deepEqual([ours.phone, ours.from_me, ours.media_id], ['', true, '555']);
+}
+
+console.log('dialog360 history media ok');
