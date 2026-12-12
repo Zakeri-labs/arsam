@@ -44,9 +44,17 @@ export async function POST(request: Request) {
   // delivery statuses and empty test calls: nothing to keep, but still a chance to
   // finish calls an earlier invocation left behind
   if (!worthSaving(payload)) {
-    after(async () => fetchPendingMedia(await retryPending(until), until));
+    after(() => retryPending(until));
     return NextResponse.json({ ok: true });
   }
+
+  // messages stored without a saved copy: if a file is still missing, try to save the
+  // call now (storage may be back), so it is retried like any other
+  const fetchOrQueue = async (pending: Parameters<typeof fetchPendingMedia>[0], orphans = 0) => {
+    const { missing } = await fetchPendingMedia(pending, until);
+    if (!missing && !orphans) return;
+    await saveRaw(raw).catch(err => console.error('360dialog webhook: %d files LOST, call could not be saved:', missing + orphans, err?.message || err));
+  };
 
   const save = saveRaw(raw).then(
     path => ({ path }),
@@ -61,7 +69,9 @@ export async function POST(request: Request) {
     console.error('360dialog inbox save failed, storing inline:', (first.error as any)?.message || first.error);
     try {
       const { pending, ...result } = await handleWebhook(payload);
-      if (pending.length) after(() => fetchPendingMedia(pending, until));
+      if (pending.length) after(() => fetchOrQueue(pending));
+      // nothing is saved to retry from, so 360dialog has to send it again
+      if (result.orphans) return NextResponse.json({ error: 'files before messages' }, { status: 500 });
       return NextResponse.json({ ok: true, ...result });
     } catch (err: any) {
       // Only the code and message are logged: details can hold message text.
@@ -74,26 +84,24 @@ export async function POST(request: Request) {
     // a save that hangs is given up on well before the invocation ends
     let saved = first === 'slow' ? await Promise.race([save, sleep(30_000)]) : first;
     if (saved === 'slow') saved = { error: new Error('save still hanging after 33s') };
-    let media: Awaited<ReturnType<typeof processSaved>> = [];
     if ('error' in saved) {
       // the slow save failed after the answer: last chance is to store it directly
       console.error('360dialog inbox save failed after answering; storing directly (history may be lost if this fails too)');
       try {
-        media = (await handleWebhook(payload)).pending;
+        const stored = await handleWebhook(payload);
+        await fetchOrQueue(stored.pending, stored.orphans);
       } catch (err: any) {
         console.error('360dialog webhook: CALL LOST, not saved and not stored:', err?.code, err?.message || err);
       }
     } else {
       try {
-        media = await processSaved(saved.path, payload);
+        await processSaved(saved.path, until, payload);
       } catch (err: any) {
         // the saved call stays in pending/ and a later call retries it
         console.error('360dialog webhook: storing failed, kept for retry:', saved.path, err?.code, err?.message || err);
       }
     }
-    // this call's own files first, then older leftovers with whatever time remains
-    await fetchPendingMedia(media, until);
-    await fetchPendingMedia(await retryPending(until), until);
+    await retryPending(until);
   });
   return NextResponse.json({ ok: true, saved: true });
 }

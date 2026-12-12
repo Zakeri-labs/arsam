@@ -5,10 +5,10 @@
 -- database being fast while that call is open.
 --
 --   pending/...  received, not yet stored in whatsapp_messages (retried automatically,
---                up to 5 times)
---   kept/...     history originals (and shapes the code does not handle) after a
---                successful import, for re-import; deleted automatically after 30 days
---   failed/...   gave up after 5 attempts; kept until checked by hand
+--                up to 8 times)
+--   kept/...     history originals, unhandled shapes and calls with skipped messages
+--                after import, for re-import; deleted only by hand
+--   failed/...   gave up after 8 attempts; kept until checked by hand
 -- Raw files hold every chat as received, blacklisted numbers included.
 --
 -- Runs BEFORE deploying the code that uses it. Idempotent; safe to re-run.

@@ -131,7 +131,9 @@ function bodyOf(m: any): string | null {
 
 const BAD = 'bad' as const;
 
-function toMessage(m: any, phone: string, fromMe: boolean, name: string | null, history: boolean): ParsedMessage | null | typeof BAD {
+// followUp: the separate history call that carries a placeholder's file. The row is
+// matched by id, so it is usable even when the call does not say whose chat it is.
+function toMessage(m: any, phone: string, fromMe: boolean, name: string | null, history: boolean, followUp = false): ParsedMessage | null | typeof BAD {
   const type = s(m?.type, 40);
   // notices with nothing to show (unsupported content, number changes, first-open pings),
   // and reactions, which would replace the real last message in the conversation list
@@ -139,11 +141,13 @@ function toMessage(m: any, phone: string, fromMe: boolean, name: string | null, 
   const id = s(m?.id, 200);
   const seconds = Number(m?.timestamp);
   // e.g. a user known only by a WhatsApp username, with no number to file the chat under
-  if (!id || !phone || !Number.isFinite(seconds) || seconds <= 0) return BAD;
+  if (!id || (!phone && !followUp) || !Number.isFinite(seconds) || seconds <= 0) return BAD;
   const media = MEDIA_KIND[type] ? m[type] : null;
   const body = bodyOf(m);
+  // history lists a media message without its file first; the file may follow
+  const placeholder = type === 'media_placeholder';
   // a type the inbox cannot show (e.g. an order): counted and logged, not silently lost
-  if (!media && !body) return BAD;
+  if (!media && !body && !placeholder) return BAD;
   return {
     id,
     phone,
@@ -151,7 +155,7 @@ function toMessage(m: any, phone: string, fromMe: boolean, name: string | null, 
     from_me: fromMe,
     sent_at: new Date(seconds * 1000).toISOString(),
     // location, contact cards and button replies are shown as their text
-    kind: MEDIA_KIND[type] || 'text',
+    kind: MEDIA_KIND[type] || (placeholder ? 'other' : 'text'),
     body,
     media_id: s(media?.id, 200) || null,
     media_mime: s(media?.mime_type, 100) || null,
@@ -188,6 +192,17 @@ export function parseWebhook(payload: any): ParsedWebhook {
         add(toMessage(m, s(m?.to, 40), true, null, false));
       }
     } else if (field === 'history') {
+      // files of placeholder messages arrive on their own, as messages or echoes
+      const business = s(value.metadata?.display_phone_number, 40).replace(/\D/g, '');
+      for (const m of Array.isArray(value.message_echoes) ? value.message_echoes : []) {
+        add(toMessage(m, s(m?.to, 40), true, null, true, true));
+      }
+      for (const m of Array.isArray(value.messages) ? value.messages : []) {
+        const from = s(m?.from, 40);
+        const fromMe = !!business && from.replace(/\D/g, '') === business;
+        // without our own number the direction is unknown: only complete an existing row
+        add(toMessage(m, !business ? '' : fromMe ? s(m?.to, 40) : from, fromMe, null, true, true));
+      }
       for (const chunk of Array.isArray(value.history) ? value.history : []) {
         for (const thread of Array.isArray(chunk?.threads) ? chunk.threads : []) {
           const customer = s(thread?.id, 40);

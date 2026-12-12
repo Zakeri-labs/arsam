@@ -31,7 +31,7 @@ interface Message {
 }
 
 const KIND_LABEL: Record<string, string> = {
-  voice: 'ویس', image: 'عکس', video: 'ویدیو', document: 'فایل', sticker: 'استیکر', other: 'پیام',
+  voice: 'ویس', image: 'عکس', video: 'ویدیو', document: 'فایل', sticker: 'استیکر', other: 'پیام رسانه‌ای',
 };
 
 const time = (iso: string) =>
@@ -55,7 +55,13 @@ function MessageBody({ m }: { m: Message }) {
           <FileText size={14} /> {m.mediaName || 'دانلود فایل'}
         </a>
       )}
-      {!media && m.kind !== 'text' && <span className="text-[11px] text-white/40">({KIND_LABEL[m.kind] || 'پیام'} بدون فایل)</span>}
+      {!media && m.kind !== 'text' && !(m.kind === 'other' && m.body) && (
+        <span className="block text-[11px] leading-5 text-white/55">
+          {m.kind === 'other'
+            ? 'پیام رسانه‌ای؛ فایلش دریافت نشده است. در واتس‌اپ گوشی ببینید.'
+            : `(${KIND_LABEL[m.kind] || 'پیام'} بدون فایل)`}
+        </span>
+      )}
       {m.body && <p className="whitespace-pre-wrap break-words text-[12.5px] leading-6" dir="auto">{m.body}</p>}
     </div>
   );

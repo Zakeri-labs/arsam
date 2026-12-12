@@ -1,7 +1,7 @@
 import { randomBytes } from 'crypto';
 import { supabase } from './supabase';
-import { isOneOff, type ParsedMessage } from './dialog360';
-import { handleWebhook } from './dialog360-server';
+import { isOneOff } from './dialog360';
+import { fetchPendingMedia, handleWebhook } from './dialog360-server';
 
 // Raw 360dialog calls, saved before anything else (supabase_migration_whatsapp_inbox.sql).
 //
@@ -11,8 +11,8 @@ import { handleWebhook } from './dialog360-server';
 //
 //   pending/<day>/<ms>-<rand>[-a<N>].json  waiting to be stored; <ms> is when it was last
 //                                          tried, N how many retries it has had
-//   kept/<day>/...                         history (and unknown shapes) after a successful
-//                                          import, for re-import; expire after KEEP_DAYS
+//   kept/<day>/...                         history, unknown shapes and calls with skipped
+//                                          messages, after import; never deleted by code
 //   failed/<day>/...                       gave up after MAX_ATTEMPTS; kept until checked by hand
 //
 // A file is retried by moving it to a new name first: the move is the lock (only one
@@ -20,10 +20,11 @@ import { handleWebhook } from './dialog360-server';
 // so a file that always fails cannot block the ones behind it.
 
 export const INBOX_BUCKET = 'whatsapp-inbox';
-const RETRY_AFTER_MS = 5 * 60 * 1000; // longer than an invocation (maxDuration 60s)
+// wait before retry 1, 2, …: the first is longer than an invocation (maxDuration 60s), and
+// together they cover several days, so an outage or a wrong key does not use them all up
+const RETRY_AFTER_MIN = [5, 30, 120, 720, 1440, 1440, 2880, 2880];
 const RETRY_PER_PASS = 3;
-const MAX_ATTEMPTS = 5;
-const KEEP_DAYS = 30;
+const MAX_ATTEMPTS = RETRY_AFTER_MIN.length;
 const PASS_EVERY_MS = 60 * 1000;
 
 const bucket = () => supabase.storage.from(INBOX_BUCKET);
@@ -47,23 +48,32 @@ export function parsePendingName(path: string): PendingName | null {
 }
 
 /**
- * Stores one saved call and files it away: removed when it was ordinary messages or
- * contacts, moved to kept/ when it was history or a shape we could not read. Returns
- * the media still to fetch. On a storing error the file stays and the error is thrown.
+ * Stores one saved call with its media and files it away: removed when it was ordinary
+ * messages or contacts, moved to kept/ when it was history, a shape we could not read
+ * or had skipped messages. It stays in pending/ while a file is still missing, and on
+ * a storing error (thrown).
  */
-export async function processSaved(path: string, payload?: unknown): Promise<ParsedMessage[]> {
+export async function processSaved(path: string, until: number, payload?: unknown): Promise<void> {
   let body = payload;
   if (body === undefined) {
     const { data, error } = await bucket().download(path);
     if (error) throw error;
     body = JSON.parse((await data.text()).replace(/^﻿/, ''));
   }
-  const { pending } = await handleWebhook(body);
+  const { pending, dropped, orphans } = await handleWebhook(body);
+  const { attached, missing } = await fetchPendingMedia(pending, until);
+  if (missing || orphans) {
+    // progress resets the attempt count: a call with many files must not be given up on
+    if (attached) {
+      const moved = await bucket().move(path, `pending/${today()}/${Date.now()}-${token()}.json`);
+      if (moved.error) console.warn('360dialog inbox: could not reset', path, moved.error.message);
+    }
+    return;
+  }
   const name = path.split('/').pop();
-  const done = isOneOff(body) ? await bucket().move(path, `kept/${today()}/${name}`) : await bucket().remove([path]);
+  const done = isOneOff(body) || dropped ? await bucket().move(path, `kept/${today()}/${name}`) : await bucket().remove([path]);
   // left in place it is only stored again later, which is harmless (idempotent)
   if (done.error) console.warn('360dialog inbox: could not file away', path, done.error.message);
-  return pending;
 }
 
 async function listFolder(prefix: string, limit = 100) {
@@ -72,25 +82,23 @@ async function listFolder(prefix: string, limit = 100) {
   return (data || []).filter(f => f.name !== '.emptyFolderPlaceholder');
 }
 
-/** Oldest pending files not tried for RETRY_AFTER_MS. */
+/** When a pending file may be tried again. */
+const dueAt = (p: PendingName) => p.ms + RETRY_AFTER_MIN[Math.min(p.attempts, MAX_ATTEMPTS - 1)] * 60_000;
+
+/** Pending files due for another try, longest overdue first. */
 async function stalePending(): Promise<string[]> {
-  const cutoff = Date.now() - RETRY_AFTER_MS;
+  const now = Date.now();
   const stale: string[] = [];
   for (const day of await listFolder('pending')) {
     // 1000 per folder: a history burst can leave hundreds in one day
     for (const f of await listFolder(`pending/${day.name}`, 1000)) {
       const path = `pending/${day.name}/${f.name}`;
       const p = parsePendingName(path);
-      if (p && p.ms < cutoff) stale.push(path);
+      if (p && dueAt(p) < now) stale.push(path);
     }
   }
-  // least-retried and oldest first, so files that keep failing go to the back
-  return stale
-    .sort((a, b) => {
-      const pa = parsePendingName(a)!, pb = parsePendingName(b)!;
-      return pa.attempts - pb.attempts || pa.ms - pb.ms;
-    })
-    .slice(0, RETRY_PER_PASS);
+  // by due time, so neither new nor often-retried calls can starve the others
+  return stale.sort((a, b) => dueAt(parsePendingName(a)!) - dueAt(parsePendingName(b)!)).slice(0, RETRY_PER_PASS);
 }
 
 /** Moves a stale file to its next attempt name (the lock); null when another call took it. */
@@ -107,48 +115,32 @@ async function claim(path: string): Promise<string | null> {
   return error ? null : to;
 }
 
-/** Deletes kept/ days older than KEEP_DAYS (raw chats, blacklisted numbers included). */
-async function expireKept(): Promise<void> {
-  const cutoff = new Date(Date.now() - KEEP_DAYS * 86_400_000).toISOString().slice(0, 10);
-  for (const day of await listFolder('kept')) {
-    if (day.name >= cutoff) break;
-    const files = await listFolder(`kept/${day.name}`, 1000);
-    if (files.length) {
-      const { error } = await bucket().remove(files.map(f => `kept/${day.name}/${f.name}`));
-      if (error) throw error;
-    }
-  }
-}
-
 let lastPass = 0;
 
 /**
  * Maintenance, at most once a minute per instance: retries a few calls left in
- * pending/ and expires old kept/ files. Never throws. Stops claiming new files once
+ * pending/. Never throws. Stops claiming new files once
  * `until` is near, so a retry is not cut off half-way by the invocation's end.
  */
-export async function retryPending(until: number): Promise<ParsedMessage[]> {
-  const media: ParsedMessage[] = [];
-  if (Date.now() - lastPass < PASS_EVERY_MS) return media;
+export async function retryPending(until: number): Promise<void> {
+  if (Date.now() - lastPass < PASS_EVERY_MS) return;
   lastPass = Date.now();
   let stale: string[] = [];
   try {
     stale = await stalePending();
   } catch (err: any) {
     console.error('360dialog inbox: listing pending failed:', err?.message || err);
-    return media;
+    return;
   }
   for (const path of stale) {
     if (until - Date.now() < 25_000) break;
     const mine = await claim(path);
     if (!mine) continue;
     try {
-      media.push(...(await processSaved(mine)));
-      console.warn('360dialog inbox: stored a call left pending:', mine);
+      await processSaved(mine, until);
+      console.warn('360dialog inbox: processed a call left pending:', mine);
     } catch (err: any) {
       console.error('360dialog inbox: retry failed, will try again:', mine, err?.code, err?.message || err);
     }
   }
-  await expireKept().catch(err => console.error('360dialog inbox: expiring kept/ failed:', err?.message || err));
-  return media;
 }

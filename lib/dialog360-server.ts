@@ -81,10 +81,10 @@ export async function readBodyLimited(request: Request): Promise<{ raw: Buffer; 
  * GET on 360dialog with the API key. Redirects are followed by hand and only
  * within 360dialog's own host, so the key is never sent anywhere else.
  */
-async function get360(url: string, key: string, deadline: number): Promise<Response> {
+async function get360(url: string, key: string, deadline: number, timeout = MEDIA_TIMEOUT_MS): Promise<Response> {
   let current = url;
   for (let hops = 0; hops < 3; hops++) {
-    const left = Math.min(MEDIA_TIMEOUT_MS, deadline - Date.now());
+    const left = Math.min(timeout, deadline - Date.now());
     if (left <= 0) throw new Error('media time budget spent');
     const res = await fetch(current, { headers: { 'D360-API-KEY': key }, redirect: 'manual', signal: AbortSignal.timeout(left) });
     if (res.status < 300 || res.status >= 400) return res;
@@ -117,11 +117,13 @@ async function storeMedia(msg: ParsedMessage, key: string, deadline: number): Pr
   if (!url) throw new Error('media lookup returned no usable url');
   if (Number(info?.file_size || 0) > MAX_MEDIA_BYTES) return null;
 
-  const file = await get360(url, key, deadline);
+  // a large file may use whatever is left of the budget
+  const file = await get360(url, key, deadline, Infinity);
   if (!file.ok) throw new Error(`media download ${file.status}`);
   if (Number(file.headers.get('content-length') || 0) > MAX_MEDIA_BYTES) return null;
   const bytes = new Uint8Array(await file.arrayBuffer());
-  if (!bytes.length || bytes.length > MAX_MEDIA_BYTES) return null;
+  if (!bytes.length) throw new Error('media download was empty'); // tried again later
+  if (bytes.length > MAX_MEDIA_BYTES) return null;
 
   const sent = (msg.media_mime || info?.mime_type || file.headers.get('content-type') || '').split(';')[0].trim();
   const path = uploadPathFor(mediaFileName({ ...msg, media_mime: sent || null }));
@@ -136,27 +138,34 @@ async function storeMedia(msg: ParsedMessage, key: string, deadline: number): Pr
  * a time budget, and attaches them. A file that cannot be fetched leaves its
  * message as it is; the inbox shows it as "(voice without file)".
  */
-export async function fetchPendingMedia(pending: ParsedMessage[], until?: number): Promise<void> {
-  if (!pending.length) return;
+export async function fetchPendingMedia(pending: ParsedMessage[], until?: number): Promise<{ attached: number; missing: number }> {
+  if (!pending.length) return { attached: 0, missing: 0 };
   const key = apiKey();
   if (!key) {
     console.error('360dialog: D360_API_KEY is not set; %d media files not downloaded', pending.length);
-    return;
+    return { attached: 0, missing: pending.length };
   }
   // never past the invocation's own end (until), so a cut-off run does not hang mid-upload
   const deadline = Math.min(Date.now() + MEDIA_BUDGET_MS, until ?? Infinity);
   if (deadline - Date.now() < 3_000) {
     console.warn('360dialog: no time left for %d media files', pending.length);
-    return;
+    return { attached: 0, missing: pending.length };
   }
+  // random order, so a few files that always hang cannot keep the rest from being tried
+  const queue = pending.map(m => ({ m, r: Math.random() })).sort((a, b) => a.r - b.r).map(x => x.m);
   let next = 0;
   let attached = 0;
+  let settled = 0; // attached, or never going to be (too large, or blacklisted)
   const worker = async () => {
     while (next < pending.length && Date.now() < deadline) {
-      const msg = pending[next++];
+      const msg = queue[next++];
       try {
         const stored = await storeMedia(msg, key, deadline);
-        if (!stored) continue;
+        if (!stored) {
+          console.warn('360dialog media not stored (too large):', msg.id);
+          settled++;
+          continue;
+        }
         const { data, error } = await supabase
           .from('whatsapp_messages')
           .update({ media_path: stored.path, media_mime: stored.mime })
@@ -166,6 +175,7 @@ export async function fetchPendingMedia(pending: ParsedMessage[], until?: number
         if (error) throw error;
         // no row: the number was blacklisted meanwhile; the sweep removes the file
         if (data?.length) attached++;
+        settled++;
       } catch (err: any) {
         console.error('360dialog media failed:', msg.id, err?.message || err);
       }
@@ -175,6 +185,35 @@ export async function fetchPendingMedia(pending: ParsedMessage[], until?: number
   if (attached < pending.length) console.warn('360dialog: %d of %d media files attached', attached, pending.length);
   // files whose message was blacklisted meanwhile are cleared, at most every 30 minutes
   await maybeSweepOrphanMedia().catch(err => console.error('WhatsApp orphan sweep failed:', err?.message || err));
+  return { attached, missing: pending.length - settled };
+}
+
+/** Gives a history placeholder row the type and caption its file call carries. */
+async function fillPlaceholders(messages: ParsedMessage[]): Promise<void> {
+  for (let i = 0; i < messages.length; i += 10) {
+    await Promise.all(
+      messages.slice(i, i + 10).map(async m => {
+        const { error } = await supabase
+          .from('whatsapp_messages')
+          .update({ kind: m.kind, media_mime: m.media_mime, media_name: m.media_name, ...(m.body ? { body: m.body } : {}) })
+          .eq('id', m.id)
+          .eq('kind', 'other')
+          .is('media_path', null);
+        if (error) throw error;
+      }),
+    );
+  }
+}
+
+/** id → media_path of the stored rows among these ids. */
+async function mediaRows(ids: string[]): Promise<Map<string, string | null>> {
+  const found = new Map<string, string | null>();
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await supabase.from('whatsapp_messages').select('id, media_path').in('id', ids.slice(i, i + 100));
+    if (error) throw error;
+    for (const r of data || []) found.set(r.id, r.media_path);
+  }
+  return found;
 }
 
 /** Names saved on the business phone, in one call. Throws so 360dialog retries the one-off sync. */
@@ -211,12 +250,13 @@ async function touchWebhook(count: number): Promise<void> {
 export async function handleWebhook(payload: unknown) {
   const { messages, contacts, dropped } = parseWebhook(payload);
   if (dropped) console.warn('360dialog: %d messages without a usable id, number, time or showable content were not stored', dropped);
-  if (!messages.length && !contacts.length) return { stored: 0, skipped: 0, contacts: 0, pending: [] as ParsedMessage[] };
+  if (!messages.length && !contacts.length) return { stored: 0, skipped: 0, contacts: 0, dropped, orphans: 0, pending: [] as ParsedMessage[] };
 
   // strict: if the blacklist cannot be read nothing is stored and 360dialog retries
   const blocked = await getBlacklistKeys({ strict: true });
   const wanted = messages.filter(m => !blocked.has(phoneKey(m.phone)));
-  const rows = wanted.map(m => ({
+  // a file follow-up may not name the customer; it only completes an existing row
+  const rows = wanted.filter(m => m.phone).map(m => ({
     id: m.id,
     // shown like the office agent's numbers
     phone: `+${m.phone.replace(/^\+/, '')}`,
@@ -235,15 +275,21 @@ export async function handleWebhook(payload: unknown) {
     const r = await ingest(rows.slice(i, i + MAX_BATCH));
     for (const id of r.ids) newIds.add(id);
   }
-  const rejected = wanted.length - newIds.size;
+  const media = wanted.filter(m => m.media_id);
+  await fillPlaceholders(media.filter(m => m.history || !newIds.has(m.id)));
+
+  const rejected = rows.length - newIds.size;
   if (rejected) console.warn('360dialog: %d messages already stored or refused', rejected);
 
   const savedContacts = contacts.length ? await saveContacts(contacts, blocked) : 0;
   // only messages count as "receiving"; a contacts-only sync does not
   if (wanted.length) await touchWebhook(newIds.size);
 
-  // only files of messages stored just now: a retried call does not download again.
-  // History media is skipped: Meta's links for it have mostly expired.
-  const pending = wanted.filter(m => m.media_id && !m.history && newIds.has(m.id));
-  return { stored: newIds.size, skipped: messages.length - newIds.size, contacts: savedContacts, pending };
+  // every file not attached yet, so a retried call tries again what failed before
+  const rowsNow = await mediaRows(media.map(m => m.id));
+  const pending = [...new Map(media.filter(m => rowsNow.get(m.id) === null).map(m => [m.id, m])).values()];
+  // files whose message is not here yet: the call is retried, without holding up the others
+  const orphans = media.filter(m => !m.phone && !rowsNow.has(m.id)).length;
+  if (orphans) console.warn('360dialog: %d history files arrived before their messages', orphans);
+  return { stored: newIds.size, skipped: messages.length - newIds.size, contacts: savedContacts, dropped, orphans, pending };
 }
