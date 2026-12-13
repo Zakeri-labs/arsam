@@ -23,10 +23,11 @@ export async function GET(request: Request) {
     let before = null;
     if (beforeAt) {
       const at = new Date(beforeAt);
-      if (Number.isNaN(at.getTime()) || !/^[^"\\,()]{1,200}$/.test(beforeId)) {
+      if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(beforeAt) || Number.isNaN(at.getTime()) || !/^[^"\\,()]{1,200}$/.test(beforeId)) {
         return NextResponse.json({ error: 'bad cursor' }, { status: 400 });
       }
-      before = { sentAt: at.toISOString(), id: beforeId };
+      // Keep Postgres microseconds so adjacent messages are never skipped.
+      before = { sentAt: beforeAt, id: beforeId };
     }
     return NextResponse.json(await getThread(chat, before));
   } catch (error: any) {

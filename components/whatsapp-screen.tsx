@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
-import { ArrowRight, ChevronLeft, ChevronRight, FileText, Loader2, Phone, RefreshCw, Search } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
+import { ArrowRight, ArrowDown, FileText, Loader2, Phone, RefreshCw, Search } from 'lucide-react';
 import BlacklistButton from '@/components/blacklist-button';
 
 // Office WhatsApp inbox: one continuing file per customer, filled by the agent on
@@ -67,104 +67,277 @@ function MessageBody({ m }: { m: Message }) {
   );
 }
 
-const PAGE_SIZE = 30; // same as CONVERSATIONS_PAGE in lib/whatsapp.ts
+// Virtuoso keeps the same message anchored when firstItemIndex drops by the prepend count.
+const FIRST_INDEX = 1_000_000;
+const POLL_MS = 15_000;
 
-const faNum = (n: number) => n.toLocaleString('fa-IR');
+function usePoll(refresh: () => void) {
+  const latest = useRef(refresh);
+  useEffect(() => { latest.current = refresh; });
+  useEffect(() => {
+    const tick = () => { if (!document.hidden) latest.current(); };
+    const timer = setInterval(tick, POLL_MS);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, []);
+}
 
-// onBlacklistChange lets the admin page reload the requests list after a number is blacklisted here.
-export default function WhatsAppScreen({ onBlacklistChange }: { onBlacklistChange?: () => void } = {}) {
-  const reduceMotion = useReducedMotion();
-  const [chats, setChats] = useState<Conversation[] | null>(null);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [failed, setFailed] = useState<string | false>(false);
-  const [listLoading, setListLoading] = useState(false);
-  const listScrollRef = useRef<HTMLDivElement>(null);
+function Retry({ onClick }: { onClick: () => void }) {
+  return <button type="button" className="min-h-11 w-full text-xs text-rose-300" onClick={onClick}>بارگذاری ناموفق بود · تلاش دوباره</button>;
+}
+
+function Spinner() {
+  return <div role="status" aria-label="در حال دریافت" className="flex justify-center py-3"><Loader2 size={18} className="animate-spin text-white/50" /></div>;
+}
+
+async function fetchBatch(params: URLSearchParams, signal: AbortSignal) {
+  const response = await fetch('/api/whatsapp?' + params, { signal, cache: 'no-store' });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'خطا در بارگذاری پیام‌ها');
+  return data;
+}
+
+type ThreadState = { items: Message[]; first: number; more: boolean };
+type Mode = 'initial' | 'older' | 'refresh';
+
+function Thread({ chat, onRead, readAt }: { chat: Conversation; readAt?: string; onRead: (stamp: string) => void }) {
+  const [thread, setThread] = useState<ThreadState | null>(null);
+  const [failure, setFailure] = useState<Mode | null>(null);
+  const [older, setOlder] = useState(false);
+  const pendingOlder = useRef(false);
+  const [atBottom, setAtBottom] = useState(false);
+  const [visible, setVisible] = useState(true);
+  const request = useRef<AbortController | null>(null);
+  const list = useRef<VirtuosoHandle>(null);
+  const key = chat.chatKey;
+
+  const load = useCallback(async (mode: Mode, current?: ThreadState | null) => {
+    if (request.current) {
+      if (mode === 'older') pendingOlder.current = true;
+      return;
+    }
+    pendingOlder.current = false;
+    const controller = new AbortController();
+    request.current = controller;
+    setFailure(null);
+    setOlder(mode === 'older');
+    try {
+      const existing = current?.items || [];
+      const known = new Set(existing.map(m => m.id));
+      let before = mode === 'older' ? existing[0] : undefined;
+      let batch: Message[] = [];
+      let more = false;
+      // Catch up even if more than one batch arrived while the tab was hidden.
+      do {
+        const params = new URLSearchParams({ chat: key });
+        if (before) {
+          params.set('before_at', before.sentAt);
+          params.set('before_id', before.id);
+        }
+        const data = await fetchBatch(params, controller.signal);
+        const messages: Message[] = data.messages;
+        more = data.hasMore;
+        if (more && (!messages.length || messages[0].id === before?.id)) throw new Error('Invalid cursor');
+        batch = messages.concat(batch);
+        if (mode !== 'refresh' || !existing.length || messages.some(m => known.has(m.id))) break;
+        before = messages[0];
+      } while (more);
+      if (controller.signal.aborted) return;
+      if (mode === 'older' && current) {
+        const added = batch.filter(m => !known.has(m.id));
+        setThread({ items: added.concat(existing), first: current.first - added.length, more });
+      } else {
+        // Replace the overlapping tail, including updated media and late arrivals.
+        const start = batch.find(m => known.has(m.id));
+        const overlap = start ? existing.findIndex(m => m.id === start.id) : -1;
+        const prefix = more && overlap >= 0 ? existing.slice(0, overlap) : [];
+        const ids = new Set(batch.map(m => m.id));
+        const kept = prefix.filter(m => !ids.has(m.id));
+        const shift = existing.length ? batch.findIndex(m => m.id === existing[0].id) : -1;
+        setThread({
+          items: kept.concat(batch),
+          first: (current?.first ?? FIRST_INDEX) - Math.max(0, shift),
+          more: kept.length ? !!current?.more : more,
+        });
+      }
+    } catch {
+      if (!controller.signal.aborted) setFailure(mode);
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setOlder(false);
+      }
+    }
+  }, [key]);
+
+  useEffect(() => {
+    void load('initial');
+    const update = () => setVisible(!document.hidden);
+    update();
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      document.removeEventListener('visibilitychange', update);
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [load]);
+
+  usePoll(() => { if (thread && !failure) void load('refresh', thread); });
+
+  useEffect(() => {
+    if (pendingOlder.current && thread?.more && !failure) void load('older', thread);
+  }, [thread, failure, load]);
+
+  const last = thread?.items.at(-1);
+  useEffect(() => {
+    if (!atBottom || !visible || !last || last.fromMe) return;
+    const timer = setTimeout(() => onRead(last.sentAt), 350);
+    return () => clearTimeout(timer);
+  }, [atBottom, visible, last?.sentAt, last?.fromMe, onRead]);
+
+  if (!thread) return failure ? <Retry onClick={() => load('initial')} /> : <Spinner />;
+  if (!thread.items.length) return <p className="py-10 text-center text-xs text-white/50">پیامی برای نمایش نیست</p>;
+  const firstUnread = !atBottom && readAt
+    ? thread.items.find(m => !m.fromMe && Date.parse(m.sentAt) > Date.parse(readAt))
+    : undefined;
+  const unread = firstUnread || (!readAt && last && !last.fromMe);
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      {failure && <Retry onClick={() => load(failure, thread)} />}
+      {older && <div className="pointer-events-none absolute inset-x-0 top-0 z-10 bg-[#0b172a]/80"><Spinner /></div>}
+      <Virtuoso
+        ref={list}
+        className="min-h-0 flex-1"
+        aria-label="پیام‌های گفتگو"
+        data={thread.items}
+        firstItemIndex={thread.first}
+        initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
+        alignToBottom
+        followOutput="auto"
+        atBottomStateChange={setAtBottom}
+        atBottomThreshold={24}
+        onScroll={event => {
+          if (event.currentTarget.scrollTop < 240 && thread.more && !failure && !older) void load('older', thread);
+        }}
+        increaseViewportBy={{ top: 350, bottom: 180 }}
+        computeItemKey={(_, m) => m.id}
+        itemContent={(_, m) => (
+          <div className="px-3 py-1">
+            {m.id === firstUnread?.id && (
+              <div className="my-2 flex items-center gap-2 text-[11px] font-bold text-emerald-300">
+                <span className="h-px flex-1 bg-emerald-400/30" />
+                پیام‌های خوانده‌نشده
+                <span className="h-px flex-1 bg-emerald-400/30" />
+              </div>
+            )}
+            <div className={`flex ${m.fromMe ? 'justify-start' : 'justify-end'}`}>
+              <div className={`max-w-[85%] rounded-2xl px-3 py-2 text-white ${m.fromMe ? 'bg-emerald-500/15' : 'bg-white/[0.06]'}`}>
+                <MessageBody m={m} />
+                <p className="mt-1 text-[9.5px] text-white/50">{m.fromMe ? 'دفتر · ' : ''}{time(m.sentAt)}</p>
+              </div>
+            </div>
+          </div>
+        )}
+      />
+      {!atBottom && <button type="button" aria-label="رفتن به آخرین پیام" onClick={() => list.current?.scrollToIndex({ index: 'LAST', align: 'end' })}
+        className="absolute bottom-3 left-4 flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full bg-emerald-700 px-3 text-xs font-bold text-white shadow-lg">
+        <ArrowDown size={16} /> {unread && 'پیام جدید'}
+      </button>}
+    </div>
+  );
+}
+
+type ReadMap = Record<string, string>;
+
+export default function WhatsAppScreen({ reader, onBlacklistChange }: {
+  reader: string;
+  onBlacklistChange?: () => void;
+}) {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState<Conversation | null>(null);
-  const [thread, setThread] = useState<Message[] | null>(null);
-  const [threadFailed, setThreadFailed] = useState(false);
-  const [hasMore, setHasMore] = useState(false);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const listReq = useRef(0);
-  const threadReq = useRef(0);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  // scroll to apply once the new thread is on screen: 'bottom', or a distance from the bottom
-  const pendingScroll = useRef<'bottom' | number | null>(null);
-
-  // search runs on the server; wait for a short pause in typing
+  const [chats, setChats] = useState<Conversation[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState<string | null>(null);
+  const next = useRef(1);
+  const pendingMore = useRef(false);
+  const failedMode = useRef<'reset' | 'more' | 'refresh'>('reset');
+  const request = useRef<AbortController | null>(null);
+  const storageKey = 'arsam:whatsapp:read:' + reader;
+  const [read, setRead] = useState<ReadMap>(() => {
+    try { return JSON.parse(localStorage.getItem(storageKey) || '{}') || {}; }
+    catch { return {}; }
+  });
   useEffect(() => {
-    const next = query.trim();
-    if (next === search) return;
-    const t = setTimeout(() => {
-      setSearch(next);
-      setPage(1);
-    }, 300);
-    return () => clearTimeout(t);
-  }, [query, search]);
-
-  const loadChats = useCallback(() => {
-    const req = ++listReq.current;
-    setFailed(false);
-    setListLoading(true);
-    fetch(`/api/whatsapp?q=${encodeURIComponent(search)}&page=${page}`)
-      .then(async r => (r.ok ? r.json() : Promise.reject((await r.json().catch(() => ({})))?.error)))
-      .then(d => {
-        if (req !== listReq.current) return;
-        setChats(Array.isArray(d?.items) ? d.items : []);
-        setTotal(Number(d?.total) || 0);
-        if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
-      })
-      .catch(msg => { if (req === listReq.current) setFailed(typeof msg === 'string' && msg ? msg : 'خطا در بارگذاری پیام‌ها'); })
-      .finally(() => { if (req === listReq.current) setListLoading(false); });
-  }, [search, page]);
-
-  useEffect(loadChats, [loadChats]);
-
-  const loadThread = useCallback((chat: Conversation, before?: Message) => {
-    const req = ++threadReq.current;
-    setThreadFailed(false);
-    if (before) setLoadingOlder(true);
-    else { setThread(null); setHasMore(false); }
-    const cursor = before ? `&before_at=${encodeURIComponent(before.sentAt)}&before_id=${encodeURIComponent(before.id)}` : '';
-    fetch(`/api/whatsapp?chat=${chat.chatKey}${cursor}`)
-      .then(r => (r.ok ? r.json() : Promise.reject()))
-      .then(d => {
-        if (req !== threadReq.current) return;
-        const msgs: Message[] = Array.isArray(d?.messages) ? d.messages : [];
-        setHasMore(!!d?.hasMore);
-        // newest page: jump to the latest message; older page: keep the reader where they are now
-        const box = scrollRef.current;
-        pendingScroll.current = before && box ? box.scrollHeight - box.scrollTop : 'bottom';
-        setThread(prev => (before ? [...msgs, ...(prev || [])] : msgs));
-      })
-      .catch(() => { if (req === threadReq.current) setThreadFailed(true); })
-      .finally(() => { if (req === threadReq.current) setLoadingOlder(false); });
-  }, []);
+    try { localStorage.setItem(storageKey, JSON.stringify(read)); }
+    catch { /* private browsing: keep marks for this session */ }
+  }, [storageKey, read]);
+  const activeKey = open?.chatKey;
+  const onRead = useCallback((stamp: string) => {
+    if (activeKey) setRead(prev => prev[activeKey] === stamp ? prev : { ...prev, [activeKey]: stamp });
+  }, [activeKey]);
 
   useEffect(() => {
-    if (open) loadThread(open);
-  }, [open, loadThread]);
+    const timer = setTimeout(() => setSearch(query.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
 
-  // runs after React has put the messages on screen, before the browser paints
-  useLayoutEffect(() => {
-    const box = scrollRef.current;
-    const want = pendingScroll.current;
-    if (!box || want === null || !thread) return;
-    pendingScroll.current = null;
-    box.scrollTop = want === 'bottom' ? box.scrollHeight : box.scrollHeight - want;
-  }, [thread]);
+  const load = useCallback(async (mode: 'reset' | 'more' | 'refresh') => {
+    if (mode === 'reset') {
+      request.current?.abort();
+      setChats([]);
+      next.current = 1;
+    } else if (request.current) {
+      if (mode === 'more') pendingMore.current = true;
+      return;
+    }
+    pendingMore.current = false;
+    const controller = new AbortController();
+    request.current = controller;
+    const page = mode === 'more' ? next.current : 1;
+    setFailed(null);
+    setLoading(true);
+    try {
+      const data = await fetchBatch(new URLSearchParams({ q: search, page: String(page) }), controller.signal);
+      if (controller.signal.aborted) return;
+      const batch: Conversation[] = data.items;
+      if (mode !== 'refresh' || next.current === 2 || !data.hasMore) {
+        next.current = data.hasMore ? page + 1 : 0;
+      }
+      setChats(prev => {
+        if (mode === 'reset' || (mode === 'refresh' && !data.hasMore)) return batch;
+        const byKey = new Map<string, Conversation>();
+        for (const item of mode === 'more' ? [...prev, ...batch] : [...batch, ...prev]) {
+          if (!byKey.has(item.chatKey)) byKey.set(item.chatKey, item);
+        }
+        return Array.from(byKey.values()).slice(0, data.total);
+      });
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        failedMode.current = mode;
+        setFailed(error instanceof Error ? error.message : 'خطا در بارگذاری گفتگوها');
+      }
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setLoading(false);
+      }
+    }
+  }, [search]);
 
-  const shown = chats || [];
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-
-  // a page that emptied (e.g. its last conversation was blacklisted) falls back to the
-  // last real page; the server reports the real total even past the end
   useEffect(() => {
-    if (chats && page > pages) setPage(pages);
-  }, [chats, page, pages]);
+    void load('reset');
+    return () => request.current?.abort();
+  }, [load]);
+  useEffect(() => {
+    if (pendingMore.current && !loading && !failed && next.current) void load('more');
+  }, [loading, failed, load]);
+  usePoll(() => { if (!failed) void load('refresh'); });
 
+  const loadChats = () => load('reset');
   const list = (
     <div className={`flex min-h-0 flex-col rounded-2xl border border-white/10 bg-[#0b172a] ${open ? 'hidden lg:flex' : 'flex'}`}>
       <div className="flex items-center gap-2 border-b border-white/10 p-3">
@@ -179,71 +352,48 @@ export default function WhatsAppScreen({ onBlacklistChange }: { onBlacklistChang
           />
         </div>
         <button type="button" onClick={loadChats} title="بارگذاری دوباره" aria-label="بارگذاری دوباره" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/10 text-white/60 hover:bg-white/5">
-          <RefreshCw size={14} className={listLoading ? 'animate-spin' : ''} />
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
         </button>
       </div>
-      <div ref={listScrollRef} className="min-h-0 flex-1 overflow-y-auto">
-        {failed ? (
-          <div className="flex flex-col items-center gap-2 p-4 text-center text-[12px] font-bold leading-6 text-rose-300">
-            {failed}
-            <button type="button" onClick={loadChats} className="min-h-11 rounded-xl border border-rose-500/30 px-4 text-[12px] font-bold text-rose-200 hover:bg-rose-500/10">تلاش دوباره</button>
-          </div>
-        ) : chats === null ? (
-          <div className="flex justify-center py-10"><Loader2 className="animate-spin text-white/40" /></div>
-        ) : shown.length === 0 ? (
-          <p className="px-4 py-10 text-center text-[12px] leading-6 text-white/40">
-            {search ? 'نتیجه‌ای پیدا نشد' : total > 0 ? 'این صفحه خالی است' : 'هنوز پیامی از واتس‌اپ نرسیده است. وضعیت اتصال در «تنظیمات» دیده می‌شود.'}
-          </p>
-        ) : (
-          <ul aria-busy={listLoading} className={`divide-y divide-white/5 transition-opacity ${listLoading ? 'pointer-events-none opacity-50' : ''}`}>
-            {shown.map((c, i) => (
-              <motion.li
-                key={c.chatKey}
-                initial={reduceMotion ? false : { opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.22, delay: Math.min(i, 12) * 0.025, ease: 'easeOut' }}
+      {failed && <div className="text-center text-xs text-rose-300">
+        <p className="pt-2">{failed}</p>
+        <Retry onClick={() => load(failedMode.current)} />
+      </div>}
+      {!chats.length ? (loading ? <Spinner /> : !failed &&
+        <p className="px-4 py-10 text-center text-xs text-white/50">{search ? 'نتیجه‌ای پیدا نشد' : 'هنوز پیامی از واتس‌اپ نرسیده است.'}</p>
+      ) : (
+        <Virtuoso
+          className="min-h-0 flex-1"
+          aria-label="فهرست گفتگوها"
+          data={chats}
+          fixedItemHeight={68}
+          increaseViewportBy={270}
+          endReached={() => { if (!failed && next.current) void load('more'); }}
+          computeItemKey={(_, c) => c.chatKey}
+          itemContent={(_, c) => {
+            const unread = !c.lastFromMe && (!read[c.chatKey] || Date.parse(read[c.chatKey]) < Date.parse(c.lastAt));
+            return (
+              <button
+                type="button"
+                onClick={() => setOpen(c)}
+                aria-pressed={activeKey === c.chatKey}
+                className={`flex h-[68px] w-full items-center gap-3 border-b border-white/5 px-3 text-right hover:bg-white/5 ${activeKey === c.chatKey ? 'bg-gold/10' : ''}`}
               >
-                <button
-                  type="button"
-                  onClick={() => setOpen(c)}
-                  className={`flex w-full items-center gap-3 px-3 py-3 text-right transition-colors hover:bg-white/5 ${open?.chatKey === c.chatKey ? 'bg-gold/10' : ''}`}
-                >
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-gold/30 bg-gold/10 text-sm font-black text-gold">
-                    {(c.name || '#').charAt(0)}
+                <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-gold/30 bg-gold/10 text-sm font-black text-gold">
+                  {(c.name || '#').charAt(0)}
+                  {unread && <span className="absolute bottom-0 left-0 h-3 w-3 rounded-full bg-emerald-400 ring-2 ring-[#0b172a]"><span className="sr-only">پیام خوانده‌نشده</span></span>}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[12.5px] font-extrabold text-white">{c.name || <bdo dir="ltr">{c.phone}</bdo>}</span>
+                    <span className={`shrink-0 text-[10px] ${unread ? 'text-emerald-300' : 'text-white/40'}`}>{time(c.lastAt)}</span>
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[12.5px] font-extrabold text-white">{c.name || <bdo dir="ltr">{c.phone}</bdo>}</span>
-                      <span className="shrink-0 text-[10px] text-white/40">{time(c.lastAt)}</span>
-                    </span>
-                    <span className="mt-0.5 block truncate text-[11px] text-white/50" dir="auto">{preview(c)}</span>
-                  </span>
-                </button>
-              </motion.li>
-            ))}
-          </ul>
-        )}
-      </div>
-      {pages > 1 && (
-        <nav aria-label="صفحه‌های گفتگوها" className="flex items-center justify-between gap-2 border-t border-white/10 px-2 py-1.5">
-          <button
-            type="button"
-            onClick={() => setPage(p => Math.max(1, p - 1))}
-            disabled={page <= 1 || listLoading}
-            className="flex min-h-11 items-center gap-1 rounded-xl px-3 text-[11.5px] font-bold text-white/70 transition-colors hover:bg-white/5 disabled:opacity-35"
-          >
-            <ChevronRight size={15} /> قبلی
-          </button>
-          <span className="text-center text-[11px] leading-5 text-white/50">صفحه‌ی {faNum(page)} از {faNum(pages)} · {faNum(total)} گفتگو</span>
-          <button
-            type="button"
-            onClick={() => setPage(p => Math.min(pages, p + 1))}
-            disabled={page >= pages || listLoading}
-            className="flex min-h-11 items-center gap-1 rounded-xl px-3 text-[11.5px] font-bold text-white/70 transition-colors hover:bg-white/5 disabled:opacity-35"
-          >
-            بعدی <ChevronLeft size={15} />
-          </button>
-        </nav>
+                  <span className={`mt-0.5 block truncate text-[11px] ${unread ? 'font-bold text-white' : 'text-white/50'}`} dir="auto">{preview(c)}</span>
+                </span>
+              </button>
+            );
+          }}
+        />
       )}
     </div>
   );
@@ -261,41 +411,7 @@ export default function WhatsAppScreen({ onBlacklistChange }: { onBlacklistChang
         <a href={`tel:${open.phone.replace(/[^0-9+]/g, '')}`} title="تماس" aria-label="تماس" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/10 text-white/70 hover:bg-white/5"><Phone size={14} /></a>
         <BlacklistButton className="min-h-11 rounded-xl px-3 text-[11px]" phone={open.phone} name={open.name || undefined} onDone={() => { setOpen(null); loadChats(); onBlacklistChange?.(); }} />
       </div>
-      <div ref={scrollRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
-        {threadFailed && !thread ? (
-          <div className="flex flex-col items-center gap-2 p-4 text-[12px] font-bold text-rose-300">
-            خطا در بارگذاری پیام‌ها
-            <button type="button" onClick={() => loadThread(open)} className="min-h-11 rounded-xl border border-rose-500/30 px-4 text-[12px] font-bold text-rose-200 hover:bg-rose-500/10">تلاش دوباره</button>
-          </div>
-        ) : thread === null ? (
-          <div className="flex justify-center py-10"><Loader2 className="animate-spin text-white/40" /></div>
-        ) : thread.length === 0 ? (
-          <p className="py-10 text-center text-[12px] text-white/40">پیامی برای نمایش نیست</p>
-        ) : hasMore || threadFailed ? (
-          <div className="flex flex-col items-center gap-1 pb-1">
-            {hasMore && (
-              <button
-                type="button"
-                onClick={() => loadThread(open, thread[0])}
-                disabled={loadingOlder}
-                className="flex min-h-11 items-center gap-1.5 rounded-xl border border-white/10 px-3 text-[11px] font-bold text-white/65 transition-colors hover:bg-white/5 disabled:opacity-50"
-              >
-                {loadingOlder && <Loader2 size={13} className="animate-spin" />}
-                پیام‌های قدیمی‌تر
-              </button>
-            )}
-            {threadFailed && <p className="text-[11px] text-rose-300">پیام‌های قدیمی‌تر بارگذاری نشد</p>}
-          </div>
-        ) : null}
-        {thread && thread.map(m => (
-          <div key={m.id} className={`flex ${m.fromMe ? 'justify-start' : 'justify-end'}`}>
-            <div className={`max-w-[85%] rounded-2xl px-3 py-2 ${m.fromMe ? 'bg-emerald-500/15 text-white' : 'bg-white/[0.06] text-white'}`}>
-              <MessageBody m={m} />
-              <p className="mt-1 text-[9.5px] text-white/40">{m.fromMe ? 'دفتر · ' : ''}{time(m.sentAt)}</p>
-            </div>
-          </div>
-        ))}
-      </div>
+      <Thread key={open.chatKey} chat={open} onRead={onRead} readAt={read[open.chatKey]} />
     </div>
   );
 
