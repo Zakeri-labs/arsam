@@ -254,7 +254,7 @@ export const CONVERSATIONS_PAGE = 30;
  * filter all run in the database (whatsapp_conversations), so a read error fails
  * the request instead of showing a blocked number.
  */
-export async function listConversations(query: string, page: number): Promise<{ items: Conversation[]; total: number }> {
+export async function listConversations(query: string, page: number): Promise<{ items: Conversation[]; total: number; hasMore: boolean }> {
   // LIKE wildcards are stripped so a search is always a plain "contains"
   const q = query.replace(/[%_\\]/g, '').trim().slice(0, 60);
   // the digits of the search (Persian/Arabic digits folded), matched in SQL against the
@@ -277,6 +277,7 @@ export async function listConversations(query: string, page: number): Promise<{ 
   }
   return {
     total,
+    hasMore: rows.length > 0 && page * CONVERSATIONS_PAGE < total,
     items: rows.map(r => ({
       chatKey: r.chat_key, phone: r.chat_phone, name: r.contact_name, lastAt: r.last_at,
       lastBody: r.last_body, lastKind: r.last_kind, lastFromMe: r.last_from_me, count: Number(r.msg_count),
@@ -284,7 +285,7 @@ export async function listConversations(query: string, page: number): Promise<{ 
   };
 }
 
-export const THREAD_PAGE = 200;
+export const THREAD_PAGE = 60;
 
 /** Cursor for "older messages": the oldest message already shown. */
 export interface ThreadCursor { sentAt: string; id: string }

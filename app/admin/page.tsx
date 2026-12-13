@@ -2119,7 +2119,7 @@ export default function AdminPage() {
               ) : activeScreen === 'customers' ? (
                 <CustomersScreen onBlacklistChange={fetchRequests} />
               ) : activeScreen === 'whatsapp' ? (
-                <WhatsAppScreen onBlacklistChange={fetchRequests} />
+                currentUser && <WhatsAppScreen key={currentUser.email} reader={currentUser.email} onBlacklistChange={fetchRequests} />
               ) : activeScreen === 'access' && currentUser?.role === 'superadmin' ? (
                 <AccessScreen />
               ) : activeScreen === 'settings' && currentUser?.role === 'superadmin' ? (
