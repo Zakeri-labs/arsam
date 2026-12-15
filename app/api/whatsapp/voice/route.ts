@@ -2,21 +2,22 @@ import { timingSafeEqual, createHash } from 'node:crypto';
 import { after } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { requireAdmin } from '@/lib/auth-check';
-import { voiceStart } from '@/lib/whatsapp';
+import { drainWhatsAppMedia } from '@/lib/whatsapp-media';
+import { documentStart, voiceStart } from '@/lib/whatsapp';
 import { drainVoices } from '@/lib/voice-transcription';
 
 export const maxDuration = 60;
 const empty = (status: number) => new Response(null, { status });
 
-// Optional scheduled recovery for recordings left pending when no new webhook arrives.
+// Optional scheduled recovery for recordings and documents left pending when no new webhook arrives.
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET?.trim();
   const hash = (s: string) => createHash('sha256').update(s).digest();
   if (!secret || !timingSafeEqual(hash(request.headers.get('authorization') || ''), hash('Bearer ' + secret))) {
     return empty(401);
   }
-  if (!voiceStart()) return empty(503);
-  return empty(await drainVoices(Date.now() + 53000) ? 204 : 503);
+  if (!voiceStart() && !documentStart()) return empty(503);
+  return empty(await drainWhatsAppMedia(Date.now() + 53000) ? 204 : 503);
 }
 
 // Keep any prior transcript visible during reprocessing. A delayed worker cannot save

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { ArrowRight, ArrowDown, FileText, Loader2, Phone, RefreshCw, Search } from 'lucide-react';
+import { documentKinds, documentLabels, type DocumentResult } from '@/lib/document-fields';
 import { phoneKey } from '@/lib/phone-key';
 import { customerDirectory, type CaseSummary, type Contact } from '@/lib/customer-cases';
 import BlacklistButton from '@/components/blacklist-button';
@@ -28,6 +29,8 @@ interface Message {
   kind: string;
   body: string | null;
   transcript?: string | null;
+  documentResult?: DocumentResult;
+  documentState?: 'queued' | 'processing' | 'failed';
   voiceState?: 'queued' | 'processing' | 'failed' | 'ready';
   mediaUrl: string | null;
   mediaMime: string | null;
@@ -85,6 +88,46 @@ function VoiceProgress({ message }: { message: Message }) {
   </div>;
 }
 
+function DocumentReview({ message }: { message: Message }) {
+  const [retry, setRetry] = useState<'idle' | 'pending' | 'saved' | 'error'>('idle');
+  const doc = message.documentResult;
+  async function resubmit() {
+    setRetry('pending');
+    try {
+      const res = await fetch('/api/whatsapp/documents', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: message.id }),
+      });
+      setRetry(res.ok ? 'saved' : 'error');
+    } catch { setRetry('error'); }
+  }
+  if (!doc) return <div role="status" className="text-[11px] leading-6 text-white/70">
+    {message.documentState === 'queued' || retry === 'saved' ? 'در صف بررسی مدرک'
+      : message.documentState === 'processing' ? 'در حال بررسی یا انتظار برای تلاش مجدد'
+      : <>
+        {retry === 'error' ? 'ثبت درخواست ناموفق بود' : 'بررسی مدرک ناموفق بود'}
+        <button type="button" disabled={retry === 'pending'} className="mr-2 py-2 font-bold text-gold" onClick={resubmit}>
+          {retry === 'pending' ? 'در حال ثبت…' : 'تلاش مجدد'}
+        </button>
+      </>}
+  </div>;
+  return <div dir="rtl" className="max-w-sm space-y-1 border-t border-white/10 pt-2 text-xs leading-6">
+    <div className="font-bold text-emerald-300">{documentKinds[doc.kind]} · استخراج خودکار</div>
+    <p className="break-words">{doc.summary}</p>
+    <dl>
+      {(Object.keys(documentLabels) as (keyof typeof documentLabels)[]).map(key => doc[key] && (
+        <div key={key} className="flex flex-wrap justify-between gap-x-3 border-t border-white/5 py-1">
+          <dt className="text-white/65">{documentLabels[key]}</dt>
+          <dd dir="auto" className="min-w-0 break-words">{doc[key]}</dd>
+        </div>
+      ))}
+    </dl>
+    <p className="text-[11px] text-amber-200">{doc.kind === 'receipt'
+      ? 'وصول وجه را جداگانه بررسی کنید. پرداختی ثبت نشده است.'
+      : 'اطلاعات را با اصل مدرک تطبیق دهید.'}</p>
+  </div>;
+}
+
 function MessageBody({ m }: { m: Message }) {
   const media = m.mediaUrl;
   return (
@@ -114,6 +157,7 @@ function MessageBody({ m }: { m: Message }) {
             : `(${KIND_LABEL[m.kind] || 'پیام'} بدون فایل)`}
         </span>
       )}
+      {(m.documentResult || m.documentState) && <DocumentReview key={m.id + m.documentState} message={m} />}
       {m.body && <p className="whitespace-pre-wrap break-words text-[12.5px] leading-6" dir="auto">{m.body}</p>}
     </div>
   );
