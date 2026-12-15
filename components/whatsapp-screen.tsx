@@ -27,6 +27,8 @@ interface Message {
   sentAt: string;
   kind: string;
   body: string | null;
+  transcript?: string | null;
+  voiceState?: 'queued' | 'processing' | 'failed' | 'ready';
   mediaUrl: string | null;
   mediaMime: string | null;
   mediaName: string | null;
@@ -42,11 +44,59 @@ const time = (iso: string) =>
 const preview = (c: Conversation) =>
   `${c.lastFromMe ? 'شما: ' : ''}${c.lastBody || KIND_LABEL[c.lastKind] || 'پیام'}`;
 
+function VoiceProgress({ message }: { message: Message }) {
+  const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [language, setLanguage] = useState('fa');
+  useEffect(() => {
+    if (state !== 'saved') return;
+    const timer = setTimeout(() => setState('idle'), POLL_MS + 2000);
+    return () => clearTimeout(timer);
+  }, [state]);
+  async function retry() {
+    setState('saving');
+    try {
+      const res = await fetch('/api/whatsapp/voice', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: message.id, language, retry: message.voiceState === 'failed' }),
+      });
+      setState(res.ok ? 'saved' : 'error');
+    } catch {
+      setState('error');
+    }
+  }
+  return <div role="status" className="text-[11px] leading-5 text-white/70">
+    {message.voiceState === 'queued' || state === 'saved' ? 'در صف تبدیل به متن'
+      : message.voiceState === 'processing' ? 'در حال تبدیل یا انتظار برای تلاش مجدد'
+      : <>
+        {state === 'error' ? 'ثبت درخواست مجدد ناموفق بود' : message.voiceState === 'failed' && 'تبدیل ویس ناموفق بود'}
+        <div className="flex flex-wrap items-center gap-1">
+        <select aria-label="زبان تبدیل ویس" value={language} onChange={e => setLanguage(e.target.value)}
+          className="rounded-lg bg-[#162944] p-2 text-white">
+          <option value="fa">فارسی</option>
+          <option value="ar">العربية</option>
+          <option value="en">English</option>
+          <option value="auto">تشخیص خودکار</option>
+        </select>
+        <button type="button" className="mr-2 py-2 font-bold text-gold" onClick={retry} disabled={state === 'saving'}>
+          {state === 'saving' ? 'در حال ثبت…' : message.voiceState === 'ready' ? 'تبدیل دوباره' : 'تلاش مجدد'}
+        </button>
+        </div>
+      </>}
+  </div>;
+}
+
 function MessageBody({ m }: { m: Message }) {
   const media = m.mediaUrl;
   return (
     <div className="space-y-1.5">
       {media && m.kind === 'voice' && <audio controls preload="none" src={media} className="h-9 w-60 max-w-full" />}
+      {m.voiceState && <VoiceProgress key={m.id + m.voiceState} message={m} />}
+      {m.kind === 'voice' && m.transcript && (
+        <div className="border-t border-white/10 pt-2">
+          <span className="text-[11px] font-bold text-emerald-300">متن خودکار ویس</span>
+          <p dir="auto" className="whitespace-pre-wrap break-words text-[13px] leading-6">{m.transcript}</p>
+        </div>
+      )}
       {media && (m.kind === 'image' || m.kind === 'sticker') && (
         // eslint-disable-next-line @next/next/no-img-element
         <a href={media} target="_blank" rel="noopener noreferrer"><img src={media} alt="" loading="lazy" className="max-h-60 rounded-xl" /></a>

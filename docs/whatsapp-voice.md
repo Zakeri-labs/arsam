@@ -1,0 +1,11 @@
+# Local WhatsApp voice transcription
+
+Incoming and outgoing voice messages share one queue. A separate process runs on a trusted office computer. It works independently of the desktop chat importer. Keep that importer disabled when 360dialog already supplies the same chats.
+
+1. Apply `supabase_migration_whatsapp_voice.sql` after the existing WhatsApp sync and blacklist migrations. Deploy the matching panel code.
+2. Set a separate random `WHATSAPP_VOICE_TOKEN` of at least 32 characters on the server and worker. Keep it outside Git and browser variables. On the server set `WHATSAPP_VOICE_SINCE` to the earliest message timestamp to process, in ISO 8601 with timezone. Earlier messages stay untouched.
+3. In the worker's Python environment install `faster-whisper==1.2.1` and `requests>=2.32,<3`. Cache the multilingual model once with `python -c "from faster_whisper import download_model; download_model('small')"`. Inference uses cached models only.
+4. Test locally with `python windows-agent/voice_worker.py --file sample.ogg`. Use a synthetic sample because file mode prints the transcript. Set `WHATSAPP_VOICE_PANEL` on the worker to the HTTPS origin of the panel. Run `python windows-agent/voice_worker.py --once` to process one job, then run without `--once` for continuous polling. Leave language detection on for mixed conversations or use `--language fa` for Persian only.
+5. Confirm the transcript appears under the original recording in the chat and case. Automatic transcripts need review before using dates or amounts.
+
+The worker must stay running. Each claim signs one private audio URL for two minutes. A failed attempt becomes eligible again after 15 minutes, up to three attempts. Silent messages and missing files can exhaust the attempts. Staff can retry an exhausted job under the recording or select Persian, Arabic, English or automatic detection to transcribe a completed message again. The current text stays visible until a replacement is saved. For maintenance, check rows with `voice_attempts = 3 AND (voice_text IS NULL OR voice_requested_language IS NOT NULL) AND voice_retry_at < now()` before resetting attempts. Transcripts are stored separately from captions and removed with the message. Stop the worker and unset its token to disable processing.

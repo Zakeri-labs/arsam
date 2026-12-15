@@ -287,6 +287,12 @@ export async function listConversations(query: string, page: number): Promise<{ 
 
 export const THREAD_PAGE = 60;
 
+export function voiceStart() {
+  const since = process.env.WHATSAPP_VOICE_SINCE;
+  if (!since || (process.env.WHATSAPP_VOICE_TOKEN?.trim().length ?? 0) < 32 || !Number.isFinite(Date.parse(since))) return null;
+  return new Date(since).toISOString();
+}
+
 /** Cursor for "older messages": the oldest message already shown. */
 export interface ThreadCursor { sentAt: string; id: string }
 
@@ -310,6 +316,27 @@ export async function getThread(chatKey: string, before?: ThreadCursor | null) {
   if (error) throw error;
   const hasMore = (data || []).length > THREAD_PAGE;
   const rows = (data || []).slice(0, THREAD_PAGE).reverse();
+  // Fetch only the requested page. A missing voice migration must not break the inbox.
+  const voiceIds = rows.filter(r => r.kind === 'voice').map(r => r.id);
+  const transcripts = new Map<string, string>();
+  const voiceStates = new Map<string, 'queued' | 'processing' | 'failed' | 'ready'>();
+  const since = voiceStart();
+  if (voiceIds.length) {
+    const { data: voices, error: voiceError } = await supabase.from('whatsapp_messages')
+      .select('id, voice_text, voice_requested_language, voice_attempts, voice_retry_at, sent_at, media_path').eq('chat_key', chatKey).in('id', voiceIds);
+    if (voiceError && voiceError.code !== '42703') console.error('Voice lookup failed', voiceError.code);
+    for (const voice of voices ?? []) {
+      if (voice.voice_text) transcripts.set(voice.id, voice.voice_text);
+      if (since && voice.media_path && Date.parse(voice.sent_at) >= Date.parse(since)) {
+        if (voice.voice_text && !voice.voice_requested_language) {
+          voiceStates.set(voice.id, 'ready');
+          continue;
+        }
+        const active = Date.parse(voice.voice_retry_at) > Date.now();
+        voiceStates.set(voice.id, active ? 'processing' : voice.voice_attempts >= 3 ? 'failed' : 'queued');
+      }
+    }
+  }
   const paths = rows.map(r => r.media_path).filter((p): p is string => !!p);
   const urls = new Map<string, string>();
   if (paths.length) {
@@ -320,6 +347,8 @@ export async function getThread(chatKey: string, before?: ThreadCursor | null) {
     hasMore,
     messages: rows.map(r => ({
       id: r.id, fromMe: r.from_me, sentAt: r.sent_at, kind: r.kind, body: r.body,
+      transcript: transcripts.get(r.id) ?? null,
+      voiceState: voiceStates.get(r.id),
       mediaUrl: r.media_path ? urls.get(r.media_path) ?? null : null, mediaMime: r.media_mime, mediaName: r.media_name,
     })),
   };
