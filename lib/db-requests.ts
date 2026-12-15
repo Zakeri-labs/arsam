@@ -23,38 +23,32 @@ export interface ServiceRequest {
 }
 
 export async function getRequests(): Promise<ServiceRequest[]> {
-  try {
-    const { data, error } = await supabase
-      .from('requests')
-      .select('*')
-      .order('created_at', { ascending: false });
+  const data = [];
+  const limit = 500;
+  do {
+    const { data: page, error } = await supabase.from('requests').select('*')
+      .order('created_at', { ascending: false }).order('id')
+      .range(data.length, data.length + limit - 1);
+    if (error) throw error;
+    data.push(...page);
+    if (page.length < limit) break;
+  } while (true);
 
-    if (error) {
-      console.error('Error reading requests DB from Supabase:', error);
-      return [];
-    }
-
-    if (data) {
-      return data.map((row: any) => ({
-        id: row.id,
-        name: row.name,
-        phone: row.phone,
-        description: row.description,
-        serviceTitle: row.service_title,
-        files: row.files || [],
-        createdAt: row.created_at,
-        queueNumber: row.queue_number ?? null,
-        source: row.source || 'web',
-        queueName: row.queue_name || (row.source === 'qms' ? 'جناب اماره' : undefined),
-        queueStatus: row.queue_status || (row.source === 'qms' ? 'waiting' : undefined),
-        calledAt: row.called_at ?? null,
-        servedAt: row.served_at ?? null,
-      }));
-    }
-  } catch (error) {
-    console.error('Error reading requests DB:', error);
-  }
-  return [];
+  return data.map((row: any) => ({
+    id: row.id,
+    name: row.name,
+    phone: row.phone,
+    description: row.description,
+    serviceTitle: row.service_title,
+    files: row.files || [],
+    createdAt: row.created_at,
+    queueNumber: row.queue_number ?? null,
+    source: row.source || 'web',
+    queueName: row.queue_name || (row.source === 'qms' ? 'جناب اماره' : undefined),
+    queueStatus: row.queue_status || (row.source === 'qms' ? 'waiting' : undefined),
+    calledAt: row.called_at ?? null,
+    servedAt: row.served_at ?? null,
+  }));
 }
 
 /**
@@ -109,6 +103,7 @@ export async function addRequest(request: Omit<ServiceRequest, 'id' | 'createdAt
     phone: request.phone,
     description: request.description,
     service_title: request.serviceTitle,
+    source: request.source ?? 'web',
     files: request.files,
     created_at: new Date().toISOString(),
   };

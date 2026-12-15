@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { ArrowRight, ArrowDown, FileText, Loader2, Phone, RefreshCw, Search } from 'lucide-react';
+import { phoneKey } from '@/lib/phone-key';
+import { customerDirectory, type CaseSummary, type Contact } from '@/lib/customer-cases';
 import BlacklistButton from '@/components/blacklist-button';
 
 // Office WhatsApp inbox: one continuing file per customer, filled by the agent on
@@ -103,7 +105,7 @@ async function fetchBatch(params: URLSearchParams, signal: AbortSignal) {
 type ThreadState = { items: Message[]; first: number; more: boolean };
 type Mode = 'initial' | 'older' | 'refresh';
 
-function Thread({ chat, onRead, readAt }: { chat: Conversation; readAt?: string; onRead: (stamp: string) => void }) {
+function Thread({ chat, onRead, readAt }: { chat: Pick<Conversation, 'chatKey'>; readAt?: string; onRead: (stamp: string) => void }) {
   const [thread, setThread] = useState<ThreadState | null>(null);
   const [failure, setFailure] = useState<Mode | null>(null);
   const [older, setOlder] = useState(false);
@@ -252,7 +254,27 @@ function Thread({ chat, onRead, readAt }: { chat: Conversation; readAt?: string;
 
 type ReadMap = Record<string, string>;
 
-export default function WhatsAppScreen({ reader, onBlacklistChange }: {
+// Looking up a case must not clear the inbox unread indicator.
+const keepUnread = () => {};
+export function CustomerThread({ chatKey, count }: { chatKey: string; count?: number }) {
+  const [visible, setVisible] = useState(false);
+  if (!chatKey) return null;
+  return <div className="rounded-xl border border-emerald-400/20 bg-[#07111f]">
+    <button type="button" className="w-full p-3 text-right text-xs font-bold text-emerald-300"
+      aria-expanded={visible} onClick={() => setVisible(v => !v)}>
+      {visible ? 'بستن گفتگو' : 'نمایش گفتگوی واتساپ مشتری'} {count ? ' · ' + count + ' پیام' : ''}
+    </button>
+    {visible && <div className="flex h-[45dvh] flex-col">
+      <Thread key={chatKey} chat={{ chatKey }} onRead={keepUnread} />
+    </div>}
+  </div>;
+}
+
+export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlacklistChange, requests, onCase, onNew, retryCases }: {
+  retryCases?: () => void;
+  requests: T[] | null;
+  onCase: (request: T) => void;
+  onNew: (contact: Contact) => void;
   reader: string;
   onBlacklistChange?: () => void;
 }) {
@@ -398,6 +420,9 @@ export default function WhatsAppScreen({ reader, onBlacklistChange }: {
     </div>
   );
 
+  const customer = open && customerDirectory(
+    (requests ?? []).filter(r => phoneKey(r.phone) === open.chatKey), [open]
+  )[0];
   const detail = open && (
     <div className="flex min-h-0 flex-col rounded-2xl border border-white/10 bg-[#0b172a]">
       <div className="flex items-center gap-2 border-b border-white/10 p-3">
@@ -411,6 +436,21 @@ export default function WhatsAppScreen({ reader, onBlacklistChange }: {
         <a href={`tel:${open.phone.replace(/[^0-9+]/g, '')}`} title="تماس" aria-label="تماس" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/10 text-white/70 hover:bg-white/5"><Phone size={14} /></a>
         <BlacklistButton className="min-h-11 rounded-xl px-3 text-[11px]" phone={open.phone} name={open.name || undefined} onDone={() => { setOpen(null); loadChats(); onBlacklistChange?.(); }} />
       </div>
+      {customer && <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-3 py-2 text-xs">
+         {retryCases ? <button type="button" onClick={retryCases} className="text-gold">دریافت دوباره پرونده‌ها</button> :
+          <span className="text-white/70">{!requests ? 'در حال دریافت پرونده‌ها…' : customer.requests.length ? 'دارای سابقه · ' + customer.requests.length + ' درخواست' : 'بدون درخواست قبلی'}</span>}
+        <button type="button" disabled={!requests} className="mr-auto rounded-lg bg-gold px-3 py-2 font-bold text-[#07111f]" onClick={() => onNew(customer)}>ثبت درخواست</button>
+        {!!customer.requests.length && <select aria-label="باز کردن پرونده" value="" className="max-w-full min-w-0 rounded-lg bg-[#162944] p-2 text-white"
+          onChange={e => {
+            const selected = customer.requests.find(r => r.id === e.target.value);
+            if (selected) onCase(selected);
+          }}>
+          <option value="">باز کردن پرونده…</option>
+          {customer.requests.map(r => <option key={r.id} value={r.id}>
+            {r.serviceTitle} · {new Date(r.createdAt).toLocaleDateString('fa-IR')} · {r.queueStatus === 'completed' ? 'تکمیل شده' : 'باز'}
+          </option>)}
+        </select>}
+      </div>}
       <Thread key={open.chatKey} chat={open} onRead={onRead} readAt={read[open.chatKey]} />
     </div>
   );

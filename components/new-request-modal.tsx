@@ -1,5 +1,6 @@
 'use client';
 
+import type { Contact } from '@/lib/customer-cases';
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import {
@@ -11,15 +12,17 @@ export default function NewRequestModal({
   onClose,
   onSuccess,
   servicesList = [],
+  contact,
 }: {
   onClose: () => void;
   onSuccess: () => void;
   servicesList?: string[];
+  contact?: Contact;
 }) {
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [source, setSource] = useState<'web' | 'qms' | 'phone'>('phone');
-  const [serviceTitle, setServiceTitle] = useState(servicesList[0] || 'مشاوره ثبت شرکت');
+  const [name, setName] = useState(contact?.name ?? '');
+  const [phone, setPhone] = useState(contact?.phone ?? '');
+  const [source, setSource] = useState<'web' | 'qms' | 'phone' | 'whatsapp'>(contact ? 'whatsapp' : 'phone');
+  const [serviceTitle, setServiceTitle] = useState(contact ? '' : servicesList[0] || 'custom');
   const [customService, setCustomService] = useState('');
   const [description, setDescription] = useState('');
   const [files, setFiles] = useState<File[]>([]);
@@ -39,7 +42,11 @@ export default function NewRequestModal({
       return;
     }
 
-    const finalService = customService.trim() || serviceTitle;
+    const finalService = !servicesList.length || serviceTitle === 'custom' ? customService.trim() : serviceTitle;
+    if (!finalService) {
+      setErrorMsg('عنوان خدمت را انتخاب یا وارد کنید.');
+      return;
+    }
 
     setLoading(true);
     setErrorMsg(null);
@@ -102,7 +109,7 @@ export default function NewRequestModal({
             </div>
             <div>
               <h2 className="text-base font-black text-white">ثبت درخواست / پرونده جدید</h2>
-              <p className="text-[11px] text-white/50 mt-0.5">ثبت دستی نوبت یا درخواست تلفنی متقاضیان</p>
+              <p className="text-[11px] text-white/50 mt-0.5">{contact ? 'ثبت درخواست برای همین شماره واتساپ' : 'ثبت دستی نوبت یا درخواست تلفنی متقاضیان'}</p>
             </div>
           </div>
 
@@ -146,7 +153,7 @@ export default function NewRequestModal({
               <input
                 type="text"
                 inputMode="tel"
-                value={phone}
+                value={phone} readOnly={!!contact}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="+968 71713238"
                 required
@@ -157,7 +164,7 @@ export default function NewRequestModal({
           </div>
 
           {/* Source Selector */}
-          <div className="space-y-1.5">
+          {contact ? <p className="text-xs font-bold text-emerald-300">درخواست از گفتگوی واتساپ</p> : <div className="space-y-1.5">
             <label className="text-xs font-black text-white/70 block">سورس دریافت درخواست:</label>
             <div className="grid grid-cols-3 gap-2">
               {[
@@ -180,7 +187,7 @@ export default function NewRequestModal({
                 </button>
               ))}
             </div>
-          </div>
+          </div>}
 
           {/* Service Title Dropdown / Custom */}
           <div className="space-y-1.5">
@@ -191,6 +198,7 @@ export default function NewRequestModal({
                 onChange={(e) => setServiceTitle(e.target.value)}
                 className="w-full rounded-xl border border-white/10 bg-[#0f1e37] p-2.5 text-xs text-white outline-none focus:border-gold font-extrabold cursor-pointer"
               >
+                {contact && <option value="" disabled>انتخاب خدمت…</option>}
                 {servicesList.map((svc, idx) => (
                   <option key={idx} value={svc}>{svc}</option>
                 ))}
