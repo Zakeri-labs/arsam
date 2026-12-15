@@ -289,7 +289,7 @@ export const THREAD_PAGE = 60;
 
 export function voiceStart() {
   const since = process.env.WHATSAPP_VOICE_SINCE;
-  if (!since || (process.env.WHATSAPP_VOICE_TOKEN?.trim().length ?? 0) < 32 || !Number.isFinite(Date.parse(since))) return null;
+  if (!since || !process.env.OPENAI_API_KEY?.trim() || !Number.isFinite(Date.parse(since))) return null;
   return new Date(since).toISOString();
 }
 

@@ -1,5 +1,9 @@
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 import { blacklistHashes, ingest, MAX_BATCH, maybeSweepOrphanMedia, touchAgent, verifyAgent } from '@/lib/whatsapp';
+
+import { drainVoices } from '@/lib/voice-transcription';
+
+export const maxDuration = 60;
 
 // Endpoint for the office WhatsApp agent (windows-agent/). Bearer token only.
 
@@ -27,6 +31,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: `messages must be an array of at most ${MAX_BATCH}` }, { status: 400 });
     }
     const result = await ingest(messages);
+    if (result.stored && messages.some((m: { kind?: string }) => m?.kind === 'voice')) {
+      after(async () => { await drainVoices(Date.now() + 45_000); });
+    }
     await touchAgent(result.stored, typeof body.agent === 'string' ? body.agent : '');
     // Check-ins also clear files no message points to (e.g. the upload of a message the
     // blacklist refused), at most every 30 minutes.

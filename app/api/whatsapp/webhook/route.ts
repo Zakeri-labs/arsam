@@ -1,6 +1,7 @@
 import { after, NextResponse } from 'next/server';
 import { fetchPendingMedia, handleWebhook, readBodyLimited, verifyWebhook } from '@/lib/dialog360-server';
 import { processSaved, retryPending, saveRaw } from '@/lib/dialog360-inbox';
+import { drainVoices } from '@/lib/voice-transcription';
 import { worthSaving } from '@/lib/dialog360';
 
 // 360dialog webhook for the business WhatsApp number: customer messages, messages
@@ -44,7 +45,10 @@ export async function POST(request: Request) {
   // delivery statuses and empty test calls: nothing to keep, but still a chance to
   // finish calls an earlier invocation left behind
   if (!worthSaving(payload)) {
-    after(() => retryPending(until));
+    after(async () => {
+      await retryPending(until);
+      await drainVoices(until);
+    });
     return NextResponse.json({ ok: true });
   }
 
@@ -69,7 +73,10 @@ export async function POST(request: Request) {
     console.error('360dialog inbox save failed, storing inline:', (first.error as any)?.message || first.error);
     try {
       const { pending, ...result } = await handleWebhook(payload);
-      if (pending.length) after(() => fetchOrQueue(pending));
+      if (pending.length) after(async () => {
+        await fetchOrQueue(pending);
+        await drainVoices(until);
+      });
       // nothing is saved to retry from, so 360dialog has to send it again
       if (result.orphans) return NextResponse.json({ error: 'files before messages' }, { status: 500 });
       return NextResponse.json({ ok: true, ...result });
@@ -102,6 +109,7 @@ export async function POST(request: Request) {
       }
     }
     await retryPending(until);
+    await drainVoices(until);
   });
   return NextResponse.json({ ok: true, saved: true });
 }
