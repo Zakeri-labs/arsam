@@ -1,5 +1,7 @@
 'use client';
 
+import { phoneKey } from '@/lib/phone-key';
+import { CustomerThread } from './whatsapp-screen';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { motion } from 'framer-motion';
@@ -200,16 +202,18 @@ export default function CaseModal({
           </div>
         )}
 
+        <CustomerThread chatKey={phoneKey(request.phone)} />
         {/* Source & Status Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Source Selector */}
           <div className="space-y-1.5 bg-[#0f1e37] p-3.5 rounded-2xl border border-white/10">
             <label className="text-xs font-black text-white/70 block">سورس درخواست:</label>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
               {[
                 { id: 'web', label: '🌐 آنلاین' },
                 { id: 'qms', label: '🏛️ حضوری' },
                 { id: 'phone', label: '📞 تلفنی' },
+                { id: 'whatsapp', label: 'واتساپ' },
               ].map(s => (
                 <button
                   key={s.id}

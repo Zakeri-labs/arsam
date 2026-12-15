@@ -1,5 +1,8 @@
 'use client';
 
+import { customerDirectory, type CustomerChat, type Contact } from '@/lib/customer-cases';
+import { phoneKey } from '@/lib/phone-key';
+import { CustomerThread } from './whatsapp-screen';
 import BlacklistButton from '@/components/blacklist-button';
 import { useState, useEffect, useMemo, Fragment } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -29,9 +32,11 @@ interface ServiceRequest {
 }
 
 interface CustomerGroup {
+  key: string;
+  chat?: CustomerChat;
   phone: string;
   name: string;
-  firstSeen: string;
+  firstSeen: string | null;
   lastSeen: string;
   totalRequests: number;
   openRequests: number;
@@ -54,47 +59,54 @@ function formatDate(dateStr: string) {
 
 // onBlacklistChange lets the admin page reload its requests list after a
 // number is blacklisted here, so the requests screen and its badge stay in step.
-export default function CustomersScreen({ onBlacklistChange }: { onBlacklistChange?: () => void } = {}) {
-  const [requests, setRequests] = useState<ServiceRequest[]>([]);
-  const [loading, setLoading] = useState(true);
+export default function CustomersScreen({ onBlacklistChange, requests: records, onNew, onCase }: {
+  requests: ServiceRequest[] | null;
+  onBlacklistChange: () => void;
+  onNew: (contact: Contact) => void;
+  onCase: (request: ServiceRequest) => void;
+}) {
+  const requests = useMemo(() => records ?? [], [records]);
+  const [chats, setChats] = useState<CustomerChat[]>([]);
+  const [sync, setSync] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [revision, refresh] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'recent' | 'requests' | 'name'>('recent');
   const [expandedPhone, setExpandedPhone] = useState<string | null>(null);
 
-  const loadRequests = (showSpinner = true) => {
-    if (showSpinner) setLoading(true);
-    fetch('/api/requests')
-      .then(res => res.json())
-      .then(data => {
-        if (Array.isArray(data)) setRequests(data);
-      })
-      .catch(err => console.error('Failed to load requests for customers:', err))
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => loadRequests(), []);
-
-  // Group requests by unique phone number
-  const customers = useMemo(() => {
-    const map = new Map<string, ServiceRequest[]>();
-
-    for (const req of requests) {
-      const cleanPhone = req.phone.trim();
-      if (!map.has(cleanPhone)) {
-        map.set(cleanPhone, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      setSync('loading');
+      const all: CustomerChat[] = [];
+      try {
+        for (let page = 1; ; page++) {
+          const res = await fetch('/api/whatsapp?directory=1&page=' + page, { signal: controller.signal });
+          if (!res.ok) throw new Error();
+          const batch = await res.json();
+          if (controller.signal.aborted) return;
+          all.push(...batch.items);
+          if (page === 1 && batch.hasMore) setChats(prev => prev.length ? prev : batch.items);
+          if (!batch.hasMore) break;
+        }
+        setChats(all);
+        setSync('ready');
+      } catch {
+        if (!controller.signal.aborted) setSync('error');
       }
-      map.get(cleanPhone)!.push(req);
     }
+    let timer: ReturnType<typeof setTimeout>;
+    async function syncDirectory() {
+      if (!document.hidden || !timer) await load();
+      if (!controller.signal.aborted) timer = setTimeout(syncDirectory, 120_000);
+    }
+    void syncDirectory();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [revision]);
 
+  const customers = useMemo(() => {
     const result: CustomerGroup[] = [];
-
-    map.forEach((reqList, phone) => {
-      const sorted = [...reqList].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-      const firstSeen = sorted[0].createdAt;
-      const lastSeen = sorted[sorted.length - 1].createdAt;
-
-      let name = sorted.find(r => r.name && !r.name.includes('+') && r.name !== phone)?.name || sorted[0].name || phone;
-
+    for (const group of customerDirectory(requests, chats)) {
+      const sorted = group.requests;
       const totalRequests = sorted.length;
       const completedRequests = sorted.filter(r => r.queueStatus === 'completed').length;
       const openRequests = totalRequests - completedRequests;
@@ -105,33 +117,26 @@ export default function CustomersScreen({ onBlacklistChange }: { onBlacklistChan
       }
 
       let badge = { label: '🆕 جدید', bg: 'rgba(59,130,246,0.15)', text: '#60a5fa', border: 'rgba(59,130,246,0.3)' };
-      if (totalRequests >= 3) {
+      if (!totalRequests) {
+        badge = { ...badge, label: 'واتساپ · بدون درخواست' };
+      } else if (totalRequests >= 3) {
         badge = { label: '👑 مشتری VIP', bg: 'rgba(201,162,39,0.2)', text: '#e4bc3c', border: 'rgba(201,162,39,0.45)' };
       } else if (totalRequests === 2) {
         badge = { label: '⭐ فعال', bg: 'rgba(52,211,153,0.15)', text: '#34d399', border: 'rgba(52,211,153,0.3)' };
       }
 
-      result.push({
-        phone,
-        name,
-        firstSeen,
-        lastSeen,
-        totalRequests,
-        openRequests,
-        completedRequests,
-        totalFiles,
-        requests: sorted.reverse(),
-        badge,
-      });
-    });
-
+      result.push({ ...group, totalRequests, openRequests, completedRequests, totalFiles, badge });
+    }
     return result;
-  }, [requests]);
+  }, [requests, chats]);
 
   // Filter & Sort
   const filteredCustomers = useMemo(() => {
-    let list = customers.filter(c =>
+    const digits = phoneKey(searchQuery);
+    const list = customers.filter(c =>
       c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      c.chat?.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (digits.length >= 3 && c.key.includes(digits)) ||
       c.phone.toLowerCase().includes(searchQuery.toLowerCase()) ||
       c.requests.some(r => r.serviceTitle.toLowerCase().includes(searchQuery.toLowerCase()))
     );
@@ -147,12 +152,19 @@ export default function CustomersScreen({ onBlacklistChange }: { onBlacklistChan
     return list;
   }, [customers, searchQuery, sortBy]);
 
-  const onBlacklisted = () => { loadRequests(false); onBlacklistChange?.(); };
+  const [limit, setLimit] = useState(50);
+  const visibleCustomers = filteredCustomers.slice(0, limit);
+
+  const onBlacklisted = () => { setExpandedPhone(null); setChats([]); refresh(v => v + 1); onBlacklistChange(); };
 
   // Request history of one customer — shown under the table row on desktop
   // and inside the customer's card on phones.
   const renderHistory = (customer: CustomerGroup) => (
     <div className="space-y-2.5">
+      {customer.chat && <>
+        <CustomerThread chatKey={customer.key} count={customer.chat.count} />
+        <button type="button" onClick={() => onNew(customer)} className="rounded-xl bg-gold px-4 py-2 text-xs font-bold text-[#07111f]">ثبت درخواست از واتساپ</button>
+      </>}
       <p className="text-[11px] font-black text-gold flex items-center gap-1.5">
         <ClipboardList size={12} aria-hidden="true" className="shrink-0" />
         سابقه تمامی درخواست‌های {customer.name} ({customer.requests.length} مورد):
@@ -170,6 +182,7 @@ export default function CustomersScreen({ onBlacklistChange }: { onBlacklistChan
               <span className="text-[11px] text-white/55 shrink-0">{formatDate(req.createdAt)}</span>
             </div>
 
+            <button type="button" className="py-2 font-bold text-gold" onClick={() => onCase(req)}>باز کردن پرونده</button>
             {req.description && (
               <p className="text-[11px] text-white/70 bg-black/30 p-2 rounded-lg border border-white/5 leading-relaxed font-medium break-words">
                 {req.description}
@@ -253,7 +266,7 @@ export default function CustomersScreen({ onBlacklistChange }: { onBlacklistChan
             onChange={(e: any) => setSortBy(e.target.value)}
             className="bg-[#0f1e37] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white/80 outline-none focus:border-gold cursor-pointer"
           >
-            <option value="recent">آخرین مراجعه</option>
+            <option value="recent">آخرین فعالیت</option>
             <option value="requests">بیشترین درخواست</option>
             <option value="name">نام مشتری</option>
           </select>
@@ -275,7 +288,11 @@ export default function CustomersScreen({ onBlacklistChange }: { onBlacklistChan
       </div>
 
       {/* ── CUSTOMERS LIST TABLE VIEW (Perfect Grid Table) ── */}
-      {loading ? (
+      <div className="flex flex-wrap items-center gap-3 text-xs text-white/70">
+        {sync === 'loading' ? 'در حال دریافت مخاطبان واتساپ…' : sync === 'error' ? 'دریافت مخاطبان واتساپ ناموفق بود' : 'واتساپ · ' + chats.length + ' گفتگو'}
+        <button type="button" className="py-2 text-gold" disabled={sync === 'loading'} onClick={() => { refresh(v => v + 1); onBlacklistChange(); }}>به‌روزرسانی</button>
+      </div>
+      {!records ? (
         <div className="flex items-center justify-center py-16 gap-2 text-white/40">
           <Loader2 size={24} className="animate-spin text-gold" />
           <span className="text-xs font-bold">درحال دریافت اطلاعات مشتریان...</span>
@@ -284,13 +301,13 @@ export default function CustomersScreen({ onBlacklistChange }: { onBlacklistChan
         <div className="rounded-2xl border border-white/10 bg-[#0b172a] shadow-xl overflow-hidden w-full">
           {/* Phones, tablets and small laptops: one card per customer (the table needs more width than the sidebar leaves below 1280px) */}
           <ul className="xl:hidden divide-y divide-white/10" aria-label="لیست مشتریان">
-            {filteredCustomers.map((customer, idx) => {
+            {visibleCustomers.map((customer, idx) => {
               const cleanPhone = customer.phone.replace(/[^0-9+]/g, '');
-              const isExpanded = expandedPhone === customer.phone;
+              const isExpanded = expandedPhone === customer.key;
               const historyId = `customer-history-${idx}`;
 
               return (
-                <li key={customer.phone} className="p-4 space-y-3 text-xs">
+                <li key={customer.key} className="p-4 space-y-3 text-xs">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="h-10 w-10 rounded-xl bg-gold/15 text-gold border border-gold/30 font-black text-sm flex items-center justify-center shrink-0" aria-hidden="true">
@@ -315,11 +332,11 @@ export default function CustomersScreen({ onBlacklistChange }: { onBlacklistChan
 
                   <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-2 rounded-xl bg-[#07111f] p-3 text-[11px]">
                     <div>
-                      <dt className="text-white/40">تاریخ ثبت‌نام</dt>
-                      <dd className="font-bold text-white/80 mt-0.5">{formatDate(customer.firstSeen)}</dd>
+                      <dt className="text-white/40">اولین درخواست</dt>
+                      <dd className="font-bold text-white/80 mt-0.5">{customer.firstSeen ? formatDate(customer.firstSeen) : '—'}</dd>
                     </div>
                     <div>
-                      <dt className="text-white/40">آخرین مراجعه</dt>
+                      <dt className="text-white/40">آخرین فعالیت</dt>
                       <dd className="font-bold text-white/80 mt-0.5">{formatDate(customer.lastSeen)}</dd>
                     </div>
                     <div className="col-span-2 sm:col-span-1">
@@ -358,7 +375,7 @@ export default function CustomersScreen({ onBlacklistChange }: { onBlacklistChan
                     </a>
                     <button
                       type="button"
-                      onClick={() => setExpandedPhone(isExpanded ? null : customer.phone)}
+                      onClick={() => setExpandedPhone(isExpanded ? null : customer.key)}
                       aria-expanded={isExpanded}
                       aria-controls={isExpanded ? historyId : undefined}
                       aria-label={`سوابق ${customer.name}`}
@@ -387,21 +404,21 @@ export default function CustomersScreen({ onBlacklistChange }: { onBlacklistChan
                 <tr className="border-b border-white/10 text-gold font-extrabold text-[11px] bg-[#0f1e37]/90">
                   <th className="py-3.5 px-4 w-[22%]">مشتری</th>
                   <th className="py-3.5 px-4 w-[18%] text-right">شماره تلفن</th>
-                  <th className="py-3.5 px-4 w-[13%]">تاریخ ثبت‌نام</th>
-                  <th className="py-3.5 px-4 w-[13%]">آخرین مراجعه</th>
+                  <th className="py-3.5 px-4 w-[13%]">اولین درخواست</th>
+                  <th className="py-3.5 px-4 w-[13%]">آخرین فعالیت</th>
                   <th className="py-3.5 px-4 w-[12%]">سطح</th>
                   <th className="py-3.5 px-4 w-[12%]">درخواست‌ها</th>
                   <th className="py-3.5 px-4 w-[12%] text-center">عملیات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
-                {filteredCustomers.map(customer => {
+                {visibleCustomers.map(customer => {
                   const cleanPhone = customer.phone.replace(/[^0-9+]/g, '');
                   const whatsappUrl = `https://wa.me/${cleanPhone}`;
-                  const isExpanded = expandedPhone === customer.phone;
+                  const isExpanded = expandedPhone === customer.key;
 
                   return (
-                    <Fragment key={customer.phone}>
+                    <Fragment key={customer.key}>
                       <tr className="hover:bg-white/5 transition-colors border-b border-white/5">
                         {/* Avatar & Name */}
                         <td className="py-3.5 px-4">
@@ -427,7 +444,7 @@ export default function CustomersScreen({ onBlacklistChange }: { onBlacklistChan
 
                         {/* First seen */}
                         <td className="py-3.5 px-4 text-white/60 font-medium">
-                          {formatDate(customer.firstSeen)}
+                          {customer.firstSeen ? formatDate(customer.firstSeen) : '—'}
                         </td>
 
                         {/* Last seen */}
@@ -484,7 +501,7 @@ export default function CustomersScreen({ onBlacklistChange }: { onBlacklistChan
 
                             <button
                               type="button"
-                              onClick={() => setExpandedPhone(isExpanded ? null : customer.phone)}
+                              onClick={() => setExpandedPhone(isExpanded ? null : customer.key)}
                               aria-expanded={isExpanded}
                               aria-label={`سوابق ${customer.name}`}
                               className="flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-extrabold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/60"
@@ -522,6 +539,9 @@ export default function CustomersScreen({ onBlacklistChange }: { onBlacklistChan
             <span className="font-bold text-xs">هیچ مشتری‌ای یافت نشد.</span>
           </div>
         </div>
+      )}
+      {records && filteredCustomers.length > limit && (
+        <button type="button" onClick={() => setLimit(n => n + 50)} className="w-full rounded-xl border border-gold/30 p-3 text-xs font-bold text-gold">نمایش مشتری‌های بیشتر</button>
       )}
     </div>
   );

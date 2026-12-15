@@ -32,6 +32,7 @@ export async function POST(request: Request) {
     }
 
     const contentType = request.headers.get('content-type') || '';
+    let source = 'web';
     let name = '';
     let phone = '';
     let description = '';
@@ -47,6 +48,12 @@ export async function POST(request: Request) {
       uploadedFilesMetadata = sanitizeFiles(body.files);
     } else {
       const formData = await request.formData();
+      const origin = formData.get('source');
+      if (origin === 'whatsapp') {
+        const denied = await requireAdmin(['requests', 'customers']);
+        if (denied) return denied;
+        source = origin;
+      }
       name = text(formData.get('name'), 200);
       phone = text(formData.get('phone'), 50);
       description = text(formData.get('description'));
@@ -73,7 +80,11 @@ export async function POST(request: Request) {
       );
     }
 
+    if (source === 'whatsapp' && isBlacklisted(await getBlacklistKeys({ strict: true }), phone)) {
+      return NextResponse.json({ error: 'شماره در لیست سیاه است' }, { status: 403 });
+    }
     const newRequest = await addRequest({
+      source,
       name,
       phone,
       description,
@@ -101,7 +112,7 @@ export async function GET() {
     }
 
     // Blacklisted numbers (family, personal contacts) are left out of the requests and customers lists.
-    const [allRequests, blocked] = await Promise.all([getRequests(), getBlacklistKeys()]);
+    const [allRequests, blocked] = await Promise.all([getRequests(), getBlacklistKeys({ strict: true })]);
     const requests = allRequests.filter(r => !isBlacklisted(blocked, r.phone));
 
     // The fleet-only admin just needs customer names/phones for the booking form.

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { toast, Toaster } from 'sonner';
 import QMSScreen from '@/components/qms-screen';
+import type { Contact } from '@/lib/customer-cases';
 import CustomersScreen from '@/components/customers-screen';
 import WhatsAppScreen from '@/components/whatsapp-screen';
 import CarsScreen from '@/components/cars-screen';
@@ -176,9 +177,15 @@ export default function AdminPage() {
   // Requests state
   const [requests, setRequests] = useState<ServiceRequest[] | null>(null);
   const [requestsSearchQuery, setRequestsSearchQuery] = useState('');
-  const [sourceFilter, setSourceFilter] = useState<'all' | 'web' | 'qms' | 'phone'>('all');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'web' | 'qms' | 'phone' | 'whatsapp'>('all');
   const [selectedCaseRequest, setSelectedCaseRequest] = useState<ServiceRequest | null>(null);
   const [isNewRequestModalOpen, setIsNewRequestModalOpen] = useState(false);
+
+  const [contact, setContact] = useState<Contact>();
+  const startWhatsAppCase = ({ name, phone }: Contact) => {
+    setContact({ name, phone });
+    setIsNewRequestModalOpen(true);
+  };
 
   const handleCaseUpdateSuccess = (updated: ServiceRequest) => {
     setRequests(prev => prev ? prev.map(r => r.id === updated.id ? updated : r) : null);
@@ -321,8 +328,14 @@ export default function AdminPage() {
       .catch(() => toast.error('خطا در لود اطلاعات خدمات'));
   };
 
+  const requestsFetch = useRef<AbortController | null>(null);
+  const [requestsError, setRequestsError] = useState(false);
   const fetchRequests = () => {
-    fetch('/api/requests')
+    requestsFetch.current?.abort();
+    const controller = new AbortController();
+    requestsFetch.current = controller;
+    setRequestsError(false);
+    fetch('/api/requests', { signal: controller.signal })
       .then(res => {
         if (!res.ok) throw new Error(`requests ${res.status}`);
         return res.json();
@@ -332,7 +345,11 @@ export default function AdminPage() {
           setRequests(data);
         }
       })
-      .catch(() => toast.error('خطا در لود اطلاعات درخواست‌ها'));
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setRequestsError(true);
+        toast.error('خطا در لود اطلاعات درخواست‌ها');
+      });
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -376,6 +393,7 @@ export default function AdminPage() {
       setIsAuthenticated(false);
       setCurrentUser(null);
       setDb(null);
+      requestsFetch.current?.abort();
       setRequests(null);
       toast.success('با موفقیت خارج شدید');
     } catch (err) {
@@ -1206,12 +1224,13 @@ export default function AdminPage() {
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Source Filter Pills */}
-            <div className="flex items-center gap-1 bg-[#0f1e37] p-1 rounded-xl border border-white/10">
+            <div className="flex flex-wrap items-center gap-1 bg-[#0f1e37] p-1 rounded-xl border border-white/10">
               {[
                 { id: 'all', label: 'همه سورس‌ها' },
                 { id: 'web', label: '🌐 آنلاین' },
                 { id: 'qms', label: '🏛️ حضوری' },
                 { id: 'phone', label: '📞 تلفنی' },
+                { id: 'whatsapp', label: 'واتساپ' },
               ].map(sf => (
                 <button
                   key={sf.id}
@@ -1322,7 +1341,7 @@ export default function AdminPage() {
                           {stCfg.label}
                         </span>
                         <span className="px-2 py-0.5 rounded-md text-[9px] font-bold bg-white/5 border border-white/10 text-white/60">
-                          {reqSource === 'qms' ? '🏛️ حضوری' : reqSource === 'phone' ? '📞 تلفنی' : '🌐 آنلاین'}
+                          {reqSource === 'whatsapp' ? 'واتساپ' : reqSource === 'qms' ? '🏛️ حضوری' : reqSource === 'phone' ? '📞 تلفنی' : '🌐 آنلاین'}
                         </span>
                       </div>
                     </div>
@@ -2027,7 +2046,8 @@ export default function AdminPage() {
       <AnimatePresence>
         {isNewRequestModalOpen && (
           <NewRequestModal
-            onClose={() => setIsNewRequestModalOpen(false)}
+            contact={contact}
+            onClose={() => { setContact(undefined); setIsNewRequestModalOpen(false); }}
             onSuccess={() => {
               fetchRequests();
               toast.success('درخواست جدید با موفقیت ثبت شد');
@@ -2112,14 +2132,16 @@ export default function AdminPage() {
                 renderServiceEditor()
               ) : activeScreen === 'services' ? (
                 renderServicesScreen()
+              ) : requestsError && ['requests', 'customers'].includes(activeScreen) ? (
+                <button type="button" className="rounded-xl p-4 text-gold" onClick={fetchRequests}>دریافت پرونده‌ها ناموفق بود · تلاش مجدد</button>
               ) : activeScreen === 'requests' ? (
                 renderRequestsScreen()
               ) : activeScreen === 'qms' ? (
                 <QMSScreen />
               ) : activeScreen === 'customers' ? (
-                <CustomersScreen onBlacklistChange={fetchRequests} />
+                <CustomersScreen requests={requests} onCase={setSelectedCaseRequest} onNew={startWhatsAppCase} onBlacklistChange={fetchRequests} />
               ) : activeScreen === 'whatsapp' ? (
-                currentUser && <WhatsAppScreen key={currentUser.email} reader={currentUser.email} onBlacklistChange={fetchRequests} />
+                currentUser && <WhatsAppScreen retryCases={requestsError ? fetchRequests : undefined} requests={requestsError ? null : requests} onCase={setSelectedCaseRequest} onNew={startWhatsAppCase} key={currentUser.email} reader={currentUser.email} onBlacklistChange={fetchRequests} />
               ) : activeScreen === 'access' && currentUser?.role === 'superadmin' ? (
                 <AccessScreen />
               ) : activeScreen === 'settings' && currentUser?.role === 'superadmin' ? (

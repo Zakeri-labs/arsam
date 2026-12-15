@@ -1,3 +1,4 @@
+import { supabase } from '@/lib/supabase';
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth-check';
 import { getThread, listConversations } from '@/lib/whatsapp';
@@ -14,6 +15,20 @@ export async function GET(request: Request) {
     const chat = (params.get('chat') || '').replace(/\D/g, '');
     if (!chat) {
       const page = Math.max(1, Math.min(10000, Number.parseInt(params.get('page') || '1', 10) || 1));
+      if (params.get('directory') === '1') {
+        // The existing RPC excludes blocked numbers. Never send message bodies to the directory.
+        const limit = 100;
+        const { data, error } = await supabase.rpc('whatsapp_conversations', {
+          q: '', qdigits: '', lim: limit, off: (page - 1) * limit,
+        }).select('chat_key,chat_phone,contact_name,last_at,msg_count,total');
+        if (error) throw error;
+        if (!Array.isArray(data)) throw new Error('Invalid WhatsApp directory response');
+        const items = data.map(row => ({
+          chatKey: row.chat_key, phone: row.chat_phone, name: row.contact_name,
+          lastAt: row.last_at, count: Number(row.msg_count),
+        }));
+        return NextResponse.json({ items, hasMore: items.length > 0 && page < 10000 && page * limit < Number(data[0]?.total ?? 0) });
+      }
       return NextResponse.json(await listConversations(params.get('q') || '', page));
     }
     // strict: if the blacklist cannot be read, fail rather than show a possibly blocked number
