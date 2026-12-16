@@ -3,7 +3,7 @@ import { after } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { requireAdmin } from '@/lib/auth-check';
 import { drainWhatsAppMedia } from '@/lib/whatsapp-media';
-import { documentStart, voiceStart } from '@/lib/whatsapp';
+import { activeStarts } from '@/lib/processing-settings';
 import { drainVoices } from '@/lib/voice-transcription';
 
 export const maxDuration = 60;
@@ -16,7 +16,6 @@ export async function GET(request: Request) {
   if (!secret || !timingSafeEqual(hash(request.headers.get('authorization') || ''), hash('Bearer ' + secret))) {
     return empty(401);
   }
-  if (!voiceStart() && !documentStart()) return empty(503);
   return empty(await drainWhatsAppMedia(Date.now() + 53000) ? 204 : 503);
 }
 
@@ -25,7 +24,7 @@ export async function GET(request: Request) {
 export async function PUT(request: Request) {
   const denied = await requireAdmin(['requests', 'customers']);
   if (denied) return denied;
-  const since = voiceStart();
+  const since = (await activeStarts())?.voice;
   if (!since) return empty(503);
   const body = await request.json().catch(() => null);
   if (typeof body?.id !== 'string' || !body.id || body.id.length > 200) return empty(400);

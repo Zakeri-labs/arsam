@@ -1,7 +1,7 @@
 import { after } from 'next/server';
 import { requireAdmin } from '@/lib/auth-check';
 import { supabase } from '@/lib/supabase';
-import { documentStart } from '@/lib/whatsapp';
+import { activeStarts } from '@/lib/processing-settings';
 import { drainDocuments } from '@/lib/document-analysis';
 
 export const maxDuration = 60;
@@ -9,7 +9,7 @@ export const maxDuration = 60;
 export async function PUT(request: Request) {
   const denied = await requireAdmin(['requests', 'customers']);
   if (denied) return denied;
-  const since = documentStart();
+  const since = (await activeStarts())?.documents;
   if (!since) return new Response(null, { status: 503 });
   const body = await request.json().catch(() => null);
   if (typeof body?.id !== 'string' || !body.id || body.id.length > 200) return new Response(null, { status: 400 });

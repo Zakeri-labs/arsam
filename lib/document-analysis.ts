@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { documentFormat, documentSchema } from './document-fields';
-import { MEDIA_BUCKET, documentStart } from './whatsapp';
+import { activeStarts } from './processing-settings';
+import { MEDIA_BUCKET } from './whatsapp';
 
 type Claim = { claim_id: string; object_path: string };
 
@@ -22,7 +23,7 @@ function mime(bytes: Buffer) {
   return null;
 }
 
-async function analyze(job: Claim, key: string, until: number) {
+async function analyze(job: Claim, key: string, until: number, since: string) {
   if (!/^wa\/\d{4}-\d\d\/[\w-]+\.(jpe?g|png|webp|pdf)$/i.test(job.object_path)) return false;
   const file = await supabase.storage.from(MEDIA_BUCKET).download(job.object_path);
   if (file.error || !file.data?.size || file.data.size > 10_000_000) return false;
@@ -35,6 +36,7 @@ async function analyze(job: Claim, key: string, until: number) {
     .eq('document_claim', job.claim_id).eq('media_path', job.object_path).eq('from_me', false).maybeSingle();
   if (current.error) return false;
   if (!current.data) return true;
+  if ((await activeStarts())?.documents !== since) return false;
   const timeout = until - Date.now() - 4000;
   if (timeout < 1000) return false;
   const data = 'data:' + type + ';base64,' + bytes.toString('base64');
@@ -67,16 +69,17 @@ async function analyze(job: Claim, key: string, until: number) {
   return !saved.error;
 }
 
-export async function drainDocuments(until: number): Promise<boolean> {
-  const since = documentStart();
+export async function drainDocuments(until: number, firstStart?: string | null): Promise<boolean> {
   const key = process.env.OPENAI_API_KEY?.trim();
-  if (!since || !key) return true;
+  if (!key) return true;
   try {
     for (let n = 0; n < 2 && until - Date.now() > 20_000; n++) {
+      const since = n === 0 && firstStart !== undefined ? firstStart : (await activeStarts())?.documents;
+      if (!since) return true;
       const { data, error } = await supabase.rpc('claim_whatsapp_document', { since_at: since }).maybeSingle();
       if (error) throw new Error();
       if (!data) return true;
-      if (!await analyze(data as Claim, key, until)) return false;
+      if (!await analyze(data as Claim, key, until, since)) return false;
     }
     return true;
   } catch {
