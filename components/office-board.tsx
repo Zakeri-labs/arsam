@@ -1,0 +1,506 @@
+'use client';
+
+import { useState, useEffect, useCallback } from 'react';
+import { Phone, ChevronDown, RotateCw, Plus, X, Clock, FileText } from 'lucide-react';
+import { toast } from 'sonner';
+import {
+  labels,
+  money,
+  prioritize,
+  remaining,
+  toBaisa,
+  type CaseRow,
+  type Work,
+  type Metrics,
+  type Proposal,
+} from '@/lib/office';
+import { confirmDialog } from './confirm-dialog';
+import { CustomerThread } from './whatsapp-screen';
+import { phoneKey } from '@/lib/phone-key';
+
+type Dashboard = { rows: CaseRow[]; metrics: Metrics; capacity: number; idleHours: number };
+type Task = ReturnType<typeof prioritize>['tasks'][number];
+type Attachment = { id: string; name: string; url?: string; detail?: string };
+const input = 'min-w-0 rounded-lg border border-white/15 bg-[#07111f] px-3 py-2 text-xs text-white';
+const action = 'rounded-lg bg-gold px-3 py-2 font-bold text-[#07111f] disabled:opacity-40';
+const timing = (n: number | null) =>
+  n === null ? 'بدون مهلت' : n < 0 ? Math.abs(n) + ' روز گذشته' : n === 0 ? 'امروز' : n + ' روز مانده';
+
+function Details({ task, refresh }: { task: Task; refresh: () => void }) {
+  const { row, total, paid, balance } = task;
+  const original = row.office_work;
+  const [steps, setSteps] = useState(original?.steps || []);
+  const [next, setNext] = useState(original?.next_action || '');
+  const [worth, setWorth] = useState<Work['worth']>(original?.worth || 'unknown');
+  const [entry, setEntry] = useState<Proposal & { source?: string }>({
+    kind: 'charge',
+    amount: '',
+    reference: '',
+  });
+  const [files, setFiles] = useState<Attachment[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [fileError, setFileError] = useState(false);
+  useEffect(() => {
+    const cancel = new AbortController();
+    fetch('/api/office?case=' + encodeURIComponent(row.id), { signal: cancel.signal })
+      .then(async (res) => {
+        if (!res.ok) throw new Error();
+        setFiles(await res.json());
+      })
+      .catch(() => {
+        if (!cancel.signal.aborted) setFileError(true);
+      });
+    return () => cancel.abort();
+  }, [row.id, row.office_links.length]);
+  async function submit(data: Record<string, unknown>) {
+    setBusy(true);
+    try {
+      const response = await fetch('/api/office', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...data, id: row.id }),
+      });
+      if (!response.ok) {
+        toast.error(
+          response.status === 409
+            ? 'قبلاً ثبت شده یا مرجع تکراری است'
+            : 'اطلاعات ثبت نشد. مقادیر را بررسی کنید.',
+        );
+        return;
+      }
+      if (data.action === 'ledger' || data.action === 'dismiss')
+        setEntry({ kind: 'charge', amount: '', reference: '' });
+      refresh();
+      toast.success('ثبت شد');
+    } catch {
+      toast.error('خطای ارتباط با سرور');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function postEntry() {
+    const value = toBaisa(entry.amount);
+    if (!value || !entry.reference?.trim()) return toast.error('مبلغ مثبت و شماره مرجع لازم است.');
+    const payment = entry.kind === 'payment';
+    if (
+      await confirmDialog({
+        title: payment ? 'تأیید وصول وجه' : 'تأیید هزینه خدمت',
+        message:
+          row.name +
+          ' · ' +
+          money(value) +
+          ' ریال عمان · ' +
+          entry.reference +
+          (payment ? ' — واریز را در حساب بانکی بررسی کرده‌اید؟' : ''),
+        confirmText: 'تأیید و ثبت',
+      })
+    )
+      await submit({ ...entry, action: 'ledger', confirmed: true });
+  }
+  return (
+    <div className="space-y-4 border-t border-white/10 p-4 text-xs leading-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <b>{row.service_title}</b>
+        <a
+          className="flex items-center gap-2 text-emerald-300"
+          href={'tel:' + row.phone.replace(/[^0-9+]/g, '')}
+        >
+          <Phone size={15} /> <bdi>{row.phone}</bdi>
+        </a>
+      </div>
+      {original?.summary && <p className="break-words text-white/80">خلاصه خودکار · {original.summary}</p>}
+      <div className="flex flex-wrap gap-2">
+        <input
+          className={input + ' flex-1'}
+          value={next}
+          aria-label="اقدام بعدی"
+          placeholder="اقدام بعدی"
+          onChange={(e) => setNext(e.target.value)}
+        />
+        <select
+          className={input}
+          aria-label="ارزش مالی"
+          value={worth}
+          onChange={(e) => setWorth(e.target.value as Work['worth'])}
+        >
+          {Object.entries(labels).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+      </div>
+      {steps.map((step, i) => (
+        <div key={i} className="flex flex-wrap items-center gap-2">
+          <input
+            type="checkbox"
+            checked={step.done}
+            aria-label="انجام شد"
+            onChange={() => setSteps(steps.map((s, j) => (j === i ? { ...s, done: !s.done } : s)))}
+          />
+          <input
+            className={input + ' flex-1'}
+            value={step.title}
+            placeholder="مرحله"
+            aria-label="عنوان مرحله"
+            onChange={(e) => setSteps(steps.map((s, j) => (j === i ? { ...s, title: e.target.value } : s)))}
+          />
+          <input
+            className={input + ' [color-scheme:dark]'}
+            type="date"
+            aria-label="مهلت"
+            value={step.due || ''}
+            onChange={(e) =>
+              setSteps(steps.map((s, j) => (j === i ? { ...s, due: e.target.value || null } : s)))
+            }
+          />
+          {step.due && !step.done && (
+            <span className={remaining(step.due) <= 1 ? 'text-red-300' : ''}>
+              {timing(remaining(step.due))}
+            </span>
+          )}
+          <button aria-label="حذف مرحله" onClick={() => setSteps(steps.filter((_, j) => j !== i))}>
+            <X size={16} />
+          </button>
+        </div>
+      ))}
+      <div className="flex flex-wrap gap-3">
+        <button
+          className="flex items-center gap-1 text-gold"
+          disabled={steps.length >= 20}
+          onClick={() => setSteps([...steps, { title: '', done: false, due: null }])}
+        >
+          <Plus size={15} />
+          مرحله جدید
+        </button>
+        <button
+          disabled={busy || steps.some((s) => !s.title.trim())}
+          className={action}
+          onClick={() => submit({ action: 'work', work: { steps, worth, next_action: next } })}
+        >
+          ذخیره پیگیری
+        </button>
+      </div>
+      <CustomerThread chatKey={phoneKey(row.phone)} />
+      {fileError && <p>دریافت مدارک ناموفق بود</p>}
+      {files?.map((f) => (
+        <div className="break-words" key={f.id}>
+          <a className="inline-flex gap-1 text-gold" target="_blank" rel="noopener noreferrer" href={f.url}>
+            <FileText size={14} />
+            {f.name}
+          </a>{' '}
+          {f.detail}
+        </div>
+      ))}
+      <div className="rounded-xl bg-black/20 p-3">
+        <h4 className="font-bold">حساب پرونده · ریال عمان</h4>
+        <div className="flex flex-wrap gap-4 py-2">
+          <span>صورت‌حساب {money(total)}</span>
+          <span className="text-emerald-300">دریافتی {money(paid)}</span>
+          <b className="text-gold">
+            {balance < 0 ? 'بستانکاری' : 'مانده'} {money(Math.abs(balance))}
+          </b>
+        </div>
+        {row.office_ledger.map((e) => (
+          <div
+            className="flex flex-wrap justify-between gap-2 border-t border-white/10 py-1"
+            key={e.kind + e.reference}
+          >
+            <span>
+              {e.kind === 'payment' ? 'پرداخت' : 'هزینه'} {money(e.baisa)}
+            </span>
+            <bdi>{e.reference}</bdi>
+            <span>{new Date(e.created_at).toLocaleDateString('fa-IR')}</span>
+          </div>
+        ))}
+        {row.office_links.map((link) => {
+          const p = link.proposal;
+          if (!p || link.dismissed || row.office_ledger.some((e) => e.source_id === link.message_id))
+            return null;
+          return (
+            <div
+              key={link.message_id}
+              className="my-2 flex flex-wrap gap-3 rounded-lg bg-gold/10 p-2 text-gold"
+            >
+              <span>
+                {p.kind === 'charge' ? 'پیشنهاد ویس مدیر' : 'پیشنهاد رسید'} · {p.amount} {p.reference}
+              </span>
+              <button onClick={() => setEntry({ ...p, source: link.message_id })}>بررسی و ثبت</button>
+              <button disabled={busy} onClick={() => submit({ action: 'dismiss', source: link.message_id })}>
+                رد پیشنهاد
+              </button>
+            </div>
+          );
+        })}
+        <div className="flex flex-wrap gap-2 pt-2">
+          <select
+            className={input}
+            aria-label="نوع ثبت"
+            disabled={!!entry.source}
+            value={entry.kind}
+            onChange={(e) => setEntry({ ...entry, kind: e.target.value as Proposal['kind'] })}
+          >
+            <option value="charge">هزینه خدمت</option>
+            <option value="payment">پرداخت مشتری</option>
+          </select>
+          <input
+            className={input + ' w-28'}
+            inputMode="decimal"
+            placeholder="مبلغ"
+            value={entry.amount}
+            onChange={(e) => setEntry({ ...entry, amount: e.target.value })}
+          />
+          <input
+            className={input + ' flex-1'}
+            placeholder="شماره فاکتور یا پیگیری"
+            value={entry.reference || ''}
+            onChange={(e) => setEntry({ ...entry, reference: e.target.value })}
+          />
+          <button className={action} disabled={busy} onClick={postEntry}>
+            تأیید و ثبت
+          </button>
+          {entry.source && (
+            <button onClick={() => setEntry({ kind: 'charge', amount: '', reference: '' })}>انصراف</button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Report({ data }: { data: Dashboard }) {
+  const { metrics, capacity, rows } = data;
+  const counts = new Map<string, number>();
+  const staff = new Map<string, number>();
+  for (const row of rows) {
+    const editor = row.office_work?.editor;
+    if (editor) staff.set(editor, (staff.get(editor) || 0) + 1);
+    for (const entry of row.office_ledger) counts.set(entry.actor, (counts.get(entry.actor) || 0) + 1);
+  }
+  const occurrences = Array<number>(8).fill(0);
+  for (let i = 0; i < 30; i++) {
+    const weekday = new Date(Date.now() + 14400000 - i * 86400000).getUTCDay() || 7;
+    occurrences[weekday]++;
+  }
+  const slots = [...metrics.hours].sort((a, b) => b.volume - a.volume);
+  const max = slots[0]?.volume || 1;
+  const days = ['', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه', 'شنبه', 'یکشنبه'];
+  return (
+    <div className="space-y-3 text-xs leading-6">
+      <p>
+        واتساپ در ۳۰ روز اخیر · به وقت مسقط · {metrics.answered} نوبت پاسخ · میانگین انتظار{' '}
+        {metrics.minutes === null ? '—' : metrics.minutes + ' دقیقه'}
+      </p>
+      {slots.length === 0 && <p>داده‌ای برای گزارش موجود نیست.</p>}
+      {slots.slice(0, 10).map((s) => (
+        <div key={s.weekday + '-' + s.hour}>
+          <div className="flex justify-between gap-2">
+            <span>
+              {days[s.weekday]} ساعت {s.hour}
+            </span>
+            <span>{s.volume} پیام</span>
+          </div>
+          <div className="h-1.5 rounded bg-white/10">
+            <div className="h-full rounded bg-gold" style={{ width: (100 * s.volume) / max + '%' }} />
+          </div>
+        </div>
+      ))}
+      {!!slots.length && (
+        <p>
+          با ظرفیت {capacity} پیام برای هر نفر در ساعت، برای میانگین شلوغ‌ترین بازه هفتگی حدود{' '}
+          {Math.ceil(max / occurrences[slots[0].weekday] / capacity)} نفر نیاز است. این برآورد فقط حجم پیام‌ها
+          را در نظر می‌گیرد.
+        </p>
+      )}
+      <h4 className="font-bold text-gold">فعالیت ثبت‌شده همکاران · کل دوره</h4>
+      {[...new Set([...counts.keys(), ...staff.keys()])].map((k) => (
+        <p key={k}>
+          <bdi>{k}</bdi> · آخرین ویرایش {staff.get(k) || 0} پرونده · {counts.get(k) || 0} ثبت مالی
+        </p>
+      ))}
+    </div>
+  );
+}
+
+export default function OfficeBoard({ refreshRequests }: { refreshRequests: () => void }) {
+  const [data, setData] = useState<Dashboard>();
+  const [failed, setFailed] = useState(false);
+  const [tab, setTab] = useState('today');
+  const [opened, setOpened] = useState('');
+  const [limit, setLimit] = useState(25);
+  const [search, setSearch] = useState('');
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch('/api/office', { cache: 'no-store' });
+      if (!res.ok) throw new Error();
+      setData(await res.json());
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+    const id = setInterval(() => {
+      if (!document.hidden) void load();
+    }, 60000);
+    return () => clearInterval(id);
+  }, [load]);
+  if (failed)
+    return (
+      <button className="text-xs text-gold" onClick={load}>
+        خطای دریافت کارهای دفتر · تلاش مجدد
+      </button>
+    );
+  if (!data) return <p className="text-xs">در حال دریافت کارهای دفتر…</p>;
+  const { tasks, unassigned } = prioritize(data.rows, data.metrics.waiting, data.idleHours);
+  const visible = tasks
+    .filter((t) => tab === 'all' || (tab === 'debt' ? t.balance > 0 : !t.closed))
+    .filter((t) => [t.row.name, t.row.phone, t.row.service_title].join(' ').includes(search));
+  return (
+    <section className="space-y-3 rounded-2xl border border-white/10 bg-[#0b172a] p-4 text-white">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="font-black">اولویت تماس امروز</h2>
+        <button
+          onClick={() => {
+            void load();
+            refreshRequests();
+          }}
+          aria-label="به‌روزرسانی"
+        >
+          <RotateCw size={15} />
+        </button>
+        <span className="text-xs text-red-200">
+          {tasks.filter((t) => t.days !== null && t.days <= 1).length} فوری
+        </span>
+        <span className="text-xs text-gold">{data.metrics.waiting.length} بی‌پاسخ</span>
+      </div>
+      <div className="flex flex-wrap gap-2 text-xs">
+        {Object.entries({
+          today: 'کارهای باز',
+          debt: 'مطالبات',
+          all: 'همه پرونده‌ها',
+          report: 'گزارش دفتر',
+        }).map(([id, title]) => (
+          <button
+            key={id}
+            className={tab === id ? action : 'rounded-lg bg-white/5 px-3 py-2'}
+            onClick={() => {
+              setTab(id);
+              setLimit(25);
+            }}
+          >
+            {title}
+          </button>
+        ))}
+        {tab !== 'report' && (
+          <input
+            className={input + ' flex-1'}
+            placeholder="جستجوی پرونده"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        )}
+      </div>
+      {tab === 'report' ? (
+        <Report data={data} />
+      ) : (
+        <>
+          {tab === 'today' && unassigned.length > 0 && (
+            <details className="text-xs text-amber-200">
+              <summary className="cursor-pointer py-2">بی‌پاسخ بدون پرونده باز ({unassigned.length})</summary>
+              {unassigned.map((w) => (
+                <a className="flex gap-2 py-2" href={'tel:' + w.phone.replace(/[^0-9+]/g, '')} key={w.key}>
+                  <Phone size={14} />
+                  {w.name || w.phone} ·{' '}
+                  {new Date(w.since).toLocaleString('fa-IR', { timeZone: 'Asia/Muscat' })}
+                </a>
+              ))}
+            </details>
+          )}
+          {visible.length === 0 && <p className="text-xs text-white/60">پرونده‌ای یافت نشد.</p>}
+          {visible.slice(0, limit).map((task) => {
+            const { row, days, balance, total, reply, idle } = task;
+            const red = days !== null && days <= 7;
+            const color = red
+              ? '#fb5555'
+              : total > 0 && balance <= 0
+                ? '#34d399'
+                : row.office_work?.worth === 'high'
+                  ? '#dfb752'
+                  : '#64748b';
+            return (
+              <article
+                key={row.id}
+                className={
+                  'rounded-xl border ' +
+                  (days !== null && days < 0 && opened !== row.id ? 'overdue-office' : '')
+                }
+                style={{
+                  borderColor: color,
+                  background: red
+                    ? 'rgba(200,40,40,' + Math.min(0.36, 0.08 + (7 - days) * 0.035) + ')'
+                    : '#0f1e37',
+                }}
+              >
+                <div className="flex items-center gap-2 p-3">
+                  <button
+                    aria-expanded={opened === row.id}
+                    onClick={() => setOpened(opened === row.id ? '' : row.id)}
+                    className="grid min-w-0 flex-1 grid-cols-2 items-center gap-2 text-right text-xs md:grid-cols-4"
+                  >
+                    <b className="truncate">{row.name}</b>
+                    <span className="break-words">{row.office_work?.next_action || row.service_title}</span>
+                    <span
+                      className="flex flex-wrap items-center gap-1"
+                      style={{ color: red ? '#fecaca' : '#d4dbe4' }}
+                    >
+                      <Clock
+                        size={14}
+                        className={days !== null && days < 0 ? 'motion-safe:animate-bounce' : ''}
+                      />
+                      {timing(days)} {reply ? ' · بی‌پاسخ' : ''}
+                      {idle ? ' · متوقف' : ''}
+                    </span>
+                    <span
+                      className="break-words"
+                      style={{ color: balance > 0 ? '#dfb752' : total ? '#34d399' : 'white' }}
+                    >
+                      {balance > 0
+                        ? money(balance) + ' ریال مانده'
+                        : total
+                          ? 'تسویه شده'
+                          : labels[row.office_work?.worth || 'unknown']}{' '}
+                      <ChevronDown size={14} className="inline" />
+                    </span>
+                  </button>
+                  <a
+                    aria-label={'تماس با ' + row.name}
+                    className="rounded-xl bg-emerald-400/10 p-3 text-emerald-300"
+                    href={'tel:' + row.phone.replace(/[^0-9+]/g, '')}
+                  >
+                    <Phone size={16} />
+                  </a>
+                </div>
+                {opened === row.id && (
+                  <Details
+                    task={task}
+                    refresh={() => {
+                      void load();
+                      refreshRequests();
+                    }}
+                  />
+                )}
+              </article>
+            );
+          })}
+          {visible.length > limit && (
+            <button className="text-xs text-gold" onClick={() => setLimit(limit + 25)}>
+              نمایش بیشتر
+            </button>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

@@ -31,7 +31,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: `messages must be an array of at most ${MAX_BATCH}` }, { status: 400 });
     }
     const result = await ingest(messages);
-    if (result.stored && messages.some((m: { kind?: string }) => ['voice', 'image', 'document'].includes(m?.kind || ''))) {
+    if (result.stored) {
       after(async () => { await drainWhatsAppMedia(Date.now() + 45_000); });
     }
     await touchAgent(result.stored, typeof body.agent === 'string' ? body.agent : '');

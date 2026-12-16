@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { PenLine, Trash2, Upload, Loader2, Settings, Check, Ban, Undo2, MessageCircle, Copy, KeyRound } from 'lucide-react';
+import OfficeSettings from './office-settings';
 import ProcessingSettings from './processing-settings';
 import SignaturePad from '@/components/signature-pad';
 import { confirmDialog } from '@/components/confirm-dialog';
@@ -531,6 +532,7 @@ export default function SettingsScreen({ onBlacklistChange }: { onBlacklistChang
 
       <WhatsAppSection />
       <ProcessingSettings />
+      <OfficeSettings />
     </div>
   );
 }

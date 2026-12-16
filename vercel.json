@@ -1,4 +1,8 @@
 {
   "buildCommand": "next build",
-  "regions": ["icn1"]
+  "regions": ["icn1"],
+  "crons": [
+    { "path": "/api/whatsapp/voice", "schedule": "*/5 * * * *" },
+    { "path": "/api/office/cron", "schedule": "*/3 * * * *" }
+  ]
 }

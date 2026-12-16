@@ -20,7 +20,7 @@ export async function readSettings() {
 
 export async function saveSettings(voice: string | null, documents: string | null, revision: number) {
   const { data, error } = await supabase.from('whatsapp_sync')
-    .update({ voice_since: voice, document_since: documents, processing_revision: revision + 1 })
+    .update({ activate_on_release: false, voice_since: voice, document_since: documents, processing_revision: revision + 1 })
     .eq('id', 1).eq('processing_revision', revision).select(fields).maybeSingle();
   if (error) throw new Error('Cannot save WhatsApp processing settings');
   return data ? settings(data) : null;

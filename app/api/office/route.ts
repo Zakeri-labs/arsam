@@ -1,0 +1,129 @@
+import { createHash } from 'node:crypto';
+import { verifyAdminAuth } from '@/lib/auth-check';
+import { supabase } from '@/lib/supabase';
+import { getBlacklistKeys, isBlacklisted } from '@/lib/blacklist';
+import { officeData } from '@/lib/office-data';
+import { toBaisa, workSchema } from '@/lib/office';
+import { phoneKey } from '@/lib/phone-key';
+import { MEDIA_BUCKET } from '@/lib/whatsapp';
+
+const status = (code: number) => new Response(null, { status: code });
+export async function GET(req: Request) {
+  const auth = await verifyAdminAuth(['requests']);
+  if (!auth.authorized) return status(403);
+  const id = new URL(req.url).searchParams.get('case');
+  if (id) {
+    const { data } = await supabase.from('requests').select('phone').eq('id', id).maybeSingle();
+    if (!data || isBlacklisted(await getBlacklistKeys({ strict: true }), data.phone)) return status(404);
+    const links = await supabase
+      .from('office_links')
+      .select(
+        'message_id,whatsapp_messages!inner(chat_key,media_path,media_name,kind,voice_text,document_result)',
+      )
+      .eq('request_id', id)
+      .eq('whatsapp_messages.chat_key', phoneKey(data.phone));
+    if (links.error) return status(503);
+    const files = await Promise.all(
+      links.data.map(async (l) => {
+        const m = Array.isArray(l.whatsapp_messages) ? l.whatsapp_messages[0] : l.whatsapp_messages;
+        if (!m?.media_path) return null;
+        const signed = await supabase.storage.from(MEDIA_BUCKET).createSignedUrl(m.media_path, 300);
+        return {
+          id: l.message_id,
+          name: m.media_name || m.kind,
+          url: signed.data?.signedUrl,
+          detail: m.voice_text || m.document_result?.summary,
+        };
+      }),
+    );
+    return Response.json(files.filter(Boolean), { headers: { 'Cache-Control': 'no-store' } });
+  }
+  const { rows, metrics, options } = await officeData();
+  return Response.json(
+    { rows, metrics, idleHours: options.idleHours, capacity: options.capacity },
+    { headers: { 'Cache-Control': 'no-store' } },
+  );
+}
+
+export async function POST(req: Request) {
+  const auth = await verifyAdminAuth(['requests']);
+  if (!auth.authorized || !auth.user) return status(403);
+  const actor = auth.user.email;
+  const body = await req.json().catch(() => null);
+  if (typeof body?.id !== 'string') return status(400);
+  const { data } = await supabase.from('requests').select('phone').eq('id', body.id).maybeSingle();
+  if (!data || isBlacklisted(await getBlacklistKeys({ strict: true }), data.phone)) return status(404);
+  if (body.action === 'work') {
+    const work = workSchema.safeParse(body.work);
+    if (!work.success) return status(400);
+    const saved = await supabase.from('office_work').upsert(
+      {
+        request_id: body.id,
+        ...work.data,
+        editor: actor,
+        updated_at: new Date().toISOString(),
+        edited: true,
+      },
+      { onConflict: 'request_id' },
+    );
+    return status(saved.error ? 503 : 204);
+  }
+  const source = body.source || null;
+  let receipt_digest: string | null = null;
+  if (source) {
+    if (typeof source !== 'string') return status(400);
+    const link = await supabase
+      .from('office_links')
+      .select('proposal,dismissed')
+      .eq('message_id', source)
+      .eq('request_id', body.id)
+      .maybeSingle();
+    if (!link.data?.proposal || link.data.dismissed) return status(409);
+    if (body.action === 'dismiss') {
+      const update = await supabase.from('office_links').update({ dismissed: true }).eq('message_id', source);
+      return status(update.error ? 503 : 204);
+    }
+    if (link.data.proposal.kind !== body.kind) return status(400);
+    if (body.kind === 'payment') {
+      const { data: message } = await supabase
+        .from('whatsapp_messages')
+        .select('media_path')
+        .eq('id', source)
+        .eq('chat_key', phoneKey(data.phone))
+        .eq('from_me', false)
+        .maybeSingle();
+      if (!message?.media_path) return status(409);
+      const file = await supabase.storage.from(MEDIA_BUCKET).download(message.media_path);
+      if (!file.data) return status(503);
+      receipt_digest = createHash('sha256')
+        .update(Buffer.from(await file.data.arrayBuffer()))
+        .digest('hex');
+    }
+  }
+  if (
+    body.action !== 'ledger' ||
+    body.confirmed !== true ||
+    !['charge', 'payment'].includes(body.kind) ||
+    typeof body.amount !== 'string' ||
+    typeof body.reference !== 'string'
+  )
+    return status(400);
+  const baisa = toBaisa(body.amount);
+  const reference = String(body.reference)
+    .normalize('NFKC')
+    .replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 1776))
+    .replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 1632))
+    .toUpperCase()
+    .replace(/[\s-]/g, '');
+  if (!baisa || !reference || reference.length > 120) return status(400);
+  const entry = await supabase.from('office_ledger').insert({
+    request_id: body.id,
+    baisa,
+    kind: body.kind,
+    reference,
+    actor,
+    source_id: source,
+    receipt_digest,
+  });
+  return status(entry.error ? (entry.error.code === '23505' ? 409 : 503) : 204);
+}
