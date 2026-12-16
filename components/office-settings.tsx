@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import OfficeMonitor from './office-monitor';
 import { toast } from 'sonner';
 import { confirmDialog } from './confirm-dialog';
 import type { Options } from '@/lib/office';
@@ -9,6 +10,7 @@ type Config = { since: string | null; options: Options; revision: number };
 const style = 'mt-1 block w-full min-w-0 rounded-lg border border-white/15 bg-[#07111f] p-2 text-white';
 
 export default function OfficeSettings() {
+  const [dirty, setDirty] = useState(false);
   const [config, setConfig] = useState<Config>();
   const [error, setError] = useState(false);
   const [enabled, setEnabled] = useState(false);
@@ -18,6 +20,7 @@ export default function OfficeSettings() {
       const res = await fetch('/api/office/config', { cache: 'no-store' });
       if (!res.ok) throw new Error();
       const value: Config = await res.json();
+      setDirty(false);
       setConfig(value);
       setEnabled(!!value.since);
       setError(false);
@@ -37,6 +40,7 @@ export default function OfficeSettings() {
   if (!config) return null;
   const o = config.options;
   function update(patch: Partial<Options>) {
+    setDirty(true);
     setConfig((prev) => (prev ? { ...prev, options: { ...prev.options, ...patch } } : prev));
   }
   async function save() {
@@ -71,6 +75,7 @@ export default function OfficeSettings() {
       }
       if (!res.ok) throw new Error();
       setConfig(await res.json());
+      setDirty(false);
       toast.success('تنظیمات دفتر ذخیره شد');
     } catch {
       toast.error('ذخیره نشد. شماره، نام قالب و زمان را بررسی کنید.');
@@ -126,6 +131,19 @@ export default function OfficeSettings() {
         گزارش روزانه فقط شامل تعداد کارهاست. در صورت نیاز، یادآوری دوم شش ساعت بعد، حداکثر تا ساعت ۲۰ ارسال
         می‌شود. قالب تأییدشده باید یک متغیر متنی در بدنه داشته باشد.
       </p>
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={o.overdueAlerts}
+          disabled={!o.alerts}
+          onChange={(e) => update({ overdueAlerts: e.target.checked })}
+        />
+        هشدار جداگانه برای مهلت‌های گذشته، حتی نیمه‌شب
+      </label>
+      <p className="text-white/70">
+        با فعال شدن گزارش و هشدار، هر سه دقیقه مهلت‌ها بررسی می‌شوند. بار اول موارد عقب‌افتاده قبلی هم در یک
+        پیام شمارش می‌شوند. برای هر پرونده و تاریخ فقط یک بار تلاش می‌شود.
+      </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <label>
           شماره مدیر با کد کشور
@@ -170,6 +188,7 @@ export default function OfficeSettings() {
       <button className="rounded-lg bg-gold px-4 py-2 font-bold text-[#07111f]" onClick={save}>
         ذخیره تنظیمات دفتر
       </button>
+      <OfficeMonitor config={config} dirty={dirty} />
     </fieldset>
   );
 }

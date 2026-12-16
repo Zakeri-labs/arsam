@@ -17,3 +17,11 @@ The report covers 30 days of WhatsApp traffic. A run of customer messages counts
 ## Operational checks
 
 Run `node scripts/check-office.mjs` with the isolated PGlite dependency described in that file. Verify the three timestamps in Settings after production deployment. With a synthetic customer, create a request, continue it, review the dates, upload a sample receipt and verify the proposed entry. Avoid posting test data to a real ledger. Delayed analyses retry after five minutes, up to three claims. If service access fails, look for messages with three attempts, an expired retry time and no matching office link. Regular phone calls need a separate telephony provider or an authorized device integration. No telephone event source is configured.
+
+## Manager diagnostics
+
+Apply `supabase_migration_office_monitoring.sql` after the office migration. Superadmins can send one test per clock minute to the saved number after confirming it, even with scheduled reports off. The API accepts only the saved configuration revision. Accepted indicates provider acceptance. Delivery and read status depend on callbacks. Review failed or uncertain deliveries before sending another test.
+
+The optional overdue alert requires both report switches. Every office cron run checks open unfinished steps against the Muscat calendar, including at midnight. The first run includes existing overdue dates. Each case and due date is reserved once before sending, even on a network timeout, to prevent duplicate sends. The template contains only a count.
+
+The monitor shows up to 50 expired failures and the last 50 notices. Retrying a failed stage queues it for the next worker run with a fresh attempt budget. Disabled stages, earlier messages, blocked numbers, finished work and active leases are excluded. Retrying document extraction does not overwrite case edits or post ledger entries.

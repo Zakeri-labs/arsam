@@ -47,6 +47,54 @@ const board = prioritize(
 assert.equal(board.tasks[0].row.id, 'b');
 assert.equal(board.tasks[0].days, -1);
 assert.equal(board.tasks[0].balance, 1500000);
+// Exercise the connector without network access or production credentials.
+{
+  const notices = new Map();
+  const api = {};
+  let fresh = 1;
+  const database = {
+    from: () => ({
+      insert: async (item) => {
+        if (notices.has(item.slot)) return { error: { code: '23505' } };
+        notices.set(item.slot, item);
+        return {};
+      },
+      update: (item) => ({
+        eq: async (_, key) => {
+          notices.set(key, item);
+          return {};
+        },
+      }),
+    }),
+    rpc: async () => ({ data: fresh-- }),
+  };
+  const code = ts.transpileModule(readFileSync(new URL('../lib/office-data.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  let calls = 0;
+  const mock = async (_, req) => {
+    const payload = JSON.parse(req.body);
+    assert.equal(payload.to, '96800000000');
+    assert.equal(payload.template.components[0].parameters.length, 1);
+    calls++;
+    return calls === 2
+      ? Response.json({ error: { code: 132001 } }, { status: 400 })
+      : Response.json({ messages: [{ id: 'fake' }] });
+  };
+  new Function('exports', 'require', 'process', 'fetch', code)(
+    api,
+    () => ({ supabase: database }),
+    { env: { D360_API_KEY: 'mock' } },
+    mock,
+  );
+  const options = { manager: '96800000000', template: 'office_daily_summary', language: 'fa' };
+  assert.equal(await api.notifyManager(options, 'test', 'test'), true);
+  assert.equal([...notices.values()][0].status, 'accepted');
+  await assert.rejects(api.notifyManager(options, 'overdue', '', [{ id: 'b', due: '2020-01-01' }]));
+  assert.equal([...notices.values()][1].error_code, 'WA 132001');
+  assert.equal(await api.notifyManager(options, 'overdue', '', [{ id: 'b', due: '2020-01-01' }]), false);
+  assert.equal(calls, 2);
+}
 const read = (name) =>
   readFileSync(new URL('../supabase_migration_whatsapp_' + name + '.sql', import.meta.url), 'utf8');
 const claim = async () => (await db.query('select * from office_claim_next()')).rows[0];
@@ -114,6 +162,45 @@ try {
       "insert into office_ledger(request_id,kind,baisa,reference,actor) values ($1,'payment',200000,'REF1','manager')",
       [rid],
     );
+  const monitor = readFileSync(
+    new URL('../supabase_migration_office_monitoring.sql', import.meta.url),
+    'utf8',
+  );
+  await db.exec(monitor);
+  await db.exec(monitor);
+  await db.exec(`
+    update whatsapp_messages set office_attempts=3,office_retry_at=now()-interval '1 second' where id='old';
+    insert into whatsapp_messages(id,chat_key,chat_phone,sent_at,kind,media_path)
+      values ('bad','55555555','55555555',now(),'text',null),
+             ('audio','55555555','55555555',now(),'voice','x.ogg'),
+             ('doc','55555555','55555555',now(),'image','x.png');
+    update whatsapp_messages set office_attempts=3,office_retry_at=now()-interval '1 second' where id='bad';
+    update whatsapp_messages set voice_attempts=3,voice_retry_at=now()+interval '1 minute' where id='audio';
+    update whatsapp_messages set document_attempts=3,document_retry_at=now()-interval '1 second' where id='doc';
+  `);
+  const failed = async () =>
+    (await db.query('select stage from office_failures order by stage')).rows.map((r) => r.stage);
+  assert.deepEqual(await failed(), ['analysis', 'document']);
+  await db.exec("update whatsapp_messages set voice_retry_at=now() where id='audio'");
+  assert.deepEqual(await failed(), ['analysis', 'document', 'voice']);
+  for (const f of (await db.query('select id,stage,expired::text from office_failures')).rows) {
+    const retry = async () =>
+      (await db.query('select office_retry_failed($1,$2,$3) ok', [f.id, f.stage, f.expired])).rows[0].ok;
+    assert.equal(await retry(), true);
+    assert.equal(await retry(), false);
+  }
+  assert.deepEqual(await failed(), []);
+  const batch = JSON.stringify([{ id: rid, due: '2020-01-01' }]);
+  await db.query('update office_work set steps=$1 where request_id=$2', [
+    JSON.stringify([{ done: false, due: '2020-01-01' }]),
+    rid,
+  ]);
+  const reserve = async () =>
+    (await db.query("select office_reserve_alert($1,'sample') n", [batch])).rows[0].n;
+  assert.equal(await reserve(), 1);
+  assert.equal(await reserve(), 0);
+  console.log('Retry stages, expiry, archive exclusion and duplicate alert protection passed');
+  await db.exec("insert into phone_blacklist values('55555555')");
   await pay();
   await assert.rejects(pay());
   await db.exec("insert into phone_blacklist values('91234567')");

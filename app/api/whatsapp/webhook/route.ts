@@ -2,7 +2,8 @@ import { after, NextResponse } from 'next/server';
 import { fetchPendingMedia, handleWebhook, readBodyLimited, verifyWebhook } from '@/lib/dialog360-server';
 import { processSaved, retryPending, saveRaw } from '@/lib/dialog360-inbox';
 import { drainWhatsAppMedia } from '@/lib/whatsapp-media';
-import { worthSaving } from '@/lib/dialog360';
+import { supabase } from '@/lib/supabase';
+import { changesOf, worthSaving } from '@/lib/dialog360';
 
 // 360dialog webhook for the business WhatsApp number: customer messages, messages
 // staff send from the WhatsApp Business app, the one-off history sync and saved
@@ -42,6 +43,21 @@ export async function POST(request: Request) {
     console.warn('360dialog webhook: a call that is not JSON was ignored (%d bytes)', raw.length);
     return NextResponse.json({ ok: true, ignored: true });
   }
+  const statuses = changesOf(payload).flatMap(c => Array.isArray(c.value?.statuses) ? c.value.statuses : []);
+  if (statuses.length) after(async () => {
+    for (const event of statuses) {
+      if (typeof event?.id !== 'string' || !['sent', 'delivered', 'read', 'failed'].includes(event.status)) continue;
+      // Late delivery receipts must not overwrite a read receipt.
+      const allowed = ['accepted', 'sent'];
+      if (event.status === 'read') allowed.push('delivered');
+      const code = event.errors?.[0]?.code;
+      const { error } = await supabase.from('office_notices').update({
+        status: event.status,
+        error_code: event.status === 'failed' && Number.isInteger(code) ? 'WA ' + code : null,
+      }).eq('provider_id', event.id).in('status', allowed);
+      if (error) console.warn('Notice status update failed');
+    }
+  });
   // delivery statuses and empty test calls: nothing to keep, but still a chance to
   // finish calls an earlier invocation left behind
   if (!worthSaving(payload)) {
