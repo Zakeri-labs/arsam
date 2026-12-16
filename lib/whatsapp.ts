@@ -1,3 +1,4 @@
+import { documentSchema, type DocumentResult } from './document-fields';
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { supabase } from './supabase';
 import { phoneKey } from './phone-key';
@@ -287,6 +288,12 @@ export async function listConversations(query: string, page: number): Promise<{ 
 
 export const THREAD_PAGE = 60;
 
+export function documentStart() {
+  const since = process.env.WHATSAPP_DOCUMENT_SINCE?.trim();
+  if (!since || !process.env.OPENAI_API_KEY?.trim() || !/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?(Z|[+-]\d\d:\d\d)$/.test(since)) return null;
+  return Number.isFinite(Date.parse(since)) ? new Date(since).toISOString() : null;
+}
+
 export function voiceStart() {
   const since = process.env.WHATSAPP_VOICE_SINCE;
   if (!since || !process.env.OPENAI_API_KEY?.trim() || !Number.isFinite(Date.parse(since))) return null;
@@ -337,6 +344,26 @@ export async function getThread(chatKey: string, before?: ThreadCursor | null) {
       }
     }
   }
+  const docIds = rows.filter(r => !r.from_me && ['image', 'document'].includes(r.kind)
+    && /\.(jpe?g|png|webp|pdf)$/i.test(r.media_path || '')).map(r => r.id);
+  const documents = new Map<string, DocumentResult>();
+  const docStates = new Map<string, 'queued' | 'processing' | 'failed'>();
+  const start = documentStart();
+  if (docIds.length) {
+    const { data: docs, error: docError } = await supabase.from('whatsapp_messages')
+      .select('id, document_result, document_attempts, document_retry_at, sent_at')
+      .eq('chat_key', chatKey).in('id', docIds);
+    if (docError && docError.code !== '42703') console.error('Document lookup failed', docError.code);
+    for (const doc of docs ?? []) {
+      if (doc.document_result) {
+        const parsed = documentSchema.safeParse(doc.document_result);
+        if (parsed.success) documents.set(doc.id, parsed.data);
+      } else if (start && Date.parse(doc.sent_at) >= Date.parse(start)) {
+        docStates.set(doc.id, Date.parse(doc.document_retry_at) > Date.now() ? 'processing'
+          : doc.document_attempts >= 3 ? 'failed' : 'queued');
+      }
+    }
+  }
   const paths = rows.map(r => r.media_path).filter((p): p is string => !!p);
   const urls = new Map<string, string>();
   if (paths.length) {
@@ -349,6 +376,7 @@ export async function getThread(chatKey: string, before?: ThreadCursor | null) {
       id: r.id, fromMe: r.from_me, sentAt: r.sent_at, kind: r.kind, body: r.body,
       transcript: transcripts.get(r.id) ?? null,
       voiceState: voiceStates.get(r.id),
+      documentResult: documents.get(r.id), documentState: docStates.get(r.id),
       mediaUrl: r.media_path ? urls.get(r.media_path) ?? null : null, mediaMime: r.media_mime, mediaName: r.media_name,
     })),
   };
