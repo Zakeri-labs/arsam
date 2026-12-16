@@ -1,3 +1,4 @@
+import { activeStarts } from './processing-settings';
 import { documentSchema, type DocumentResult } from './document-fields';
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { supabase } from './supabase';
@@ -288,18 +289,6 @@ export async function listConversations(query: string, page: number): Promise<{ 
 
 export const THREAD_PAGE = 60;
 
-export function documentStart() {
-  const since = process.env.WHATSAPP_DOCUMENT_SINCE?.trim();
-  if (!since || !process.env.OPENAI_API_KEY?.trim() || !/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?(Z|[+-]\d\d:\d\d)$/.test(since)) return null;
-  return Number.isFinite(Date.parse(since)) ? new Date(since).toISOString() : null;
-}
-
-export function voiceStart() {
-  const since = process.env.WHATSAPP_VOICE_SINCE;
-  if (!since || !process.env.OPENAI_API_KEY?.trim() || !Number.isFinite(Date.parse(since))) return null;
-  return new Date(since).toISOString();
-}
-
 /** Cursor for "older messages": the oldest message already shown. */
 export interface ThreadCursor { sentAt: string; id: string }
 
@@ -327,7 +316,8 @@ export async function getThread(chatKey: string, before?: ThreadCursor | null) {
   const voiceIds = rows.filter(r => r.kind === 'voice').map(r => r.id);
   const transcripts = new Map<string, string>();
   const voiceStates = new Map<string, 'queued' | 'processing' | 'failed' | 'ready'>();
-  const since = voiceStart();
+  const starts = rows.some(r => ['voice', 'document', 'image'].includes(r.kind)) ? await activeStarts() : null;
+  const since = starts?.voice;
   if (voiceIds.length) {
     const { data: voices, error: voiceError } = await supabase.from('whatsapp_messages')
       .select('id, voice_text, voice_requested_language, voice_attempts, voice_retry_at, sent_at, media_path').eq('chat_key', chatKey).in('id', voiceIds);
@@ -348,7 +338,7 @@ export async function getThread(chatKey: string, before?: ThreadCursor | null) {
     && /\.(jpe?g|png|webp|pdf)$/i.test(r.media_path || '')).map(r => r.id);
   const documents = new Map<string, DocumentResult>();
   const docStates = new Map<string, 'queued' | 'processing' | 'failed'>();
-  const start = documentStart();
+  const start = starts?.documents;
   if (docIds.length) {
     const { data: docs, error: docError } = await supabase.from('whatsapp_messages')
       .select('id, document_result, document_attempts, document_retry_at, sent_at')

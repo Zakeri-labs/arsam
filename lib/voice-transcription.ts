@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
-import { MEDIA_BUCKET, voiceStart } from './whatsapp';
+import { activeStarts } from './processing-settings';
+import { MEDIA_BUCKET } from './whatsapp';
 
 interface Claim {
   claim_id: string;
@@ -12,7 +13,7 @@ const formats: Record<string, string> = {
   wav: 'audio/wav', webm: 'audio/webm', flac: 'audio/flac', mpeg: 'audio/mpeg', mpga: 'audio/mpeg',
 };
 
-async function convert(job: Claim, key: string, until: number) {
+async function convert(job: Claim, key: string, until: number, since: string) {
   const match = /^wa\/\d{4}-\d{2}\/[\w-]+\.([a-z0-9]{1,8})$/.exec(job.object_path);
   if (!match) return false;
   const { data: audio, error } = await supabase.storage.from(MEDIA_BUCKET).download(job.object_path);
@@ -26,6 +27,7 @@ async function convert(job: Claim, key: string, until: number) {
     .eq('voice_claim', job.claim_id).eq('media_path', job.object_path).maybeSingle();
   if (current.error) return false;
   if (!current.data) return true;
+  if ((await activeStarts())?.voice !== since) return false;
 
   const form = new FormData();
   form.set('model', 'gpt-transcribe');
@@ -53,16 +55,17 @@ async function convert(job: Claim, key: string, until: number) {
 
 // Do not fail a webhook after the message has been stored. Failed claims expire
 // in Postgres and become eligible for the next pass, up to three attempts.
-export async function drainVoices(until: number): Promise<boolean> {
-  const since = voiceStart();
+export async function drainVoices(until: number, firstStart?: string | null): Promise<boolean> {
   const key = process.env.OPENAI_API_KEY?.trim();
-  if (!since || !key) return true;
+  if (!key) return true;
   try {
     for (let n = 0; n < 3 && until - Date.now() > 20_000; n++) {
+      const since = n === 0 && firstStart !== undefined ? firstStart : (await activeStarts())?.voice;
+      if (!since) return true;
       const { data, error } = await supabase.rpc('claim_whatsapp_voice', { since_at: since }).maybeSingle();
       if (error) throw new Error();
       if (!data) return true;
-      if (!await convert(data as Claim, key, until)) return false;
+      if (!await convert(data as Claim, key, until, since)) return false;
     }
     return true;
   } catch {

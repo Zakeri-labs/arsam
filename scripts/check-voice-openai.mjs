@@ -32,7 +32,7 @@ const fetchMock = async (url, options) => {
   return fail ? Response.json({}, { status: 429 }) : Response.json({ text: ' سلام ' });
 };
 new Function('exports', 'require', 'process', 'fetch', 'console', outputText)(
-  api, () => ({ supabase: db, MEDIA_BUCKET: 'whatsapp-media', voiceStart: () => '2026-01-01' }),
+  api, () => ({ supabase: db, MEDIA_BUCKET: 'whatsapp-media', activeStarts: async () => ({ voice: '2026-01-01' }) }),
   { env }, fetchMock, { error() {} },
 );
 const run = () => api.drainVoices(Date.now() + 50000);

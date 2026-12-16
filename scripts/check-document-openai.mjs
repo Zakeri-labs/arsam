@@ -24,7 +24,8 @@ const db = {
 };
 const modules = {
   zod: require('zod'), './supabase': { supabase: db },
-  './whatsapp': { MEDIA_BUCKET: 'whatsapp-media', documentStart: () => '2026-01-01' },
+  './whatsapp': { MEDIA_BUCKET: 'whatsapp-media' },
+  './processing-settings': { activeStarts: async () => ({ documents: '2026-01-01' }) },
 };
 function load(name) {
   const file = readFileSync(new URL('../lib/' + name + '.ts', import.meta.url), 'utf8');

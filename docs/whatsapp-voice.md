@@ -1,7 +1,7 @@
 # WhatsApp transcription on the server
 
 1. Apply `supabase_migration_whatsapp_voice.sql` after the WhatsApp sync and blacklist migrations.
-2. Configure server-only environment variables in the deployment. Put `OPENAI_API_KEY` in the secret store and set `WHATSAPP_VOICE_SINCE` to the earliest permitted message timestamp, including time zone. For example, `2026-12-15T10:00:00+04:00` includes messages from that time onward. Use the actual activation time to exclude history. Processing stays off without both values. Never use the NEXT_PUBLIC prefix.
+2. Apply `supabase_migration_whatsapp_processing_settings.sql` and keep `OPENAI_API_KEY` in the server secret store. In the admin panel open Settings → پردازش هوشمند واتساپ and enable voice transcription. Choose the save time to exclude history, or enter the earliest permitted message time in Muscat time. Changes take effect without a deployment.
 3. Deploy and send a synthetic WhatsApp recording. Verify the transcript below the recording in the inbox and case. Review names, dates and amounts before acting on them.
 4. For recovery during quiet periods, configure a scheduler to GET `/api/whatsapp/voice` with a bearer token matching a separate server-side `CRON_SECRET`. Without a scheduler, pending jobs wait for another webhook or manual reprocessing. Do not use the OpenAI key as a scheduler token.
 
