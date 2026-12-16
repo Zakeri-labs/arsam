@@ -360,7 +360,7 @@ export default function OfficeBoard({ refreshRequests }: { refreshRequests: () =
   return (
     <section className="space-y-3 rounded-2xl border border-white/10 bg-[#0b172a] p-4 text-white">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="font-black">اولویت تماس امروز</h2>
+        <h2 className="font-black">وضعیت پیگیری‌ها</h2>
         <button
           onClick={() => {
             void load();
