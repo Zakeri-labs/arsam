@@ -12,6 +12,7 @@ import {
 import { toast, Toaster } from 'sonner';
 import QMSScreen from '@/components/qms-screen';
 import type { Contact } from '@/lib/customer-cases';
+import OfficeBoard from '@/components/office-board';
 import CustomersScreen from '@/components/customers-screen';
 import WhatsAppScreen from '@/components/whatsapp-screen';
 import CarsScreen from '@/components/cars-screen';
@@ -1215,6 +1216,7 @@ export default function AdminPage() {
 
     return (
       <div className="space-y-4 animate-fadeIn text-white" dir="rtl">
+        <OfficeBoard refreshRequests={fetchRequests} />
         {/* Header, Source Filters & Search */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#0b172a] p-4 rounded-2xl border border-white/10 shadow-lg">
           <div>

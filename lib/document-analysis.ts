@@ -47,7 +47,7 @@ async function analyze(job: Claim, key: string, until: number, since: string) {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeout),
     headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: 'gpt-5-mini', store: false, instructions, reasoning: { effort: 'low' },
+      model: 'gpt-4.1-mini', store: false, instructions,
       input: [{ role: 'user', content: [content] }],
       text: { format: documentFormat }, max_output_tokens: 2400,
     }),

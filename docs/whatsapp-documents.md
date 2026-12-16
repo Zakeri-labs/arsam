@@ -2,7 +2,7 @@
 
 Apply `supabase_migration_whatsapp_documents.sql` and `supabase_migration_whatsapp_processing_settings.sql` after the WhatsApp sync and blacklist guard migrations. Configure the server secret `OPENAI_API_KEY`. In Settings → پردازش هوشمند واتساپ, enable document analysis and choose a start time. Choose the save time to exclude history. Disabling documents does not affect voice processing.
 
-Eligible incoming JPG, PNG, WebP and PDF attachments up to 10 MB are sent in full to the OpenAI Responses API using gpt-5-mini and store=false. This includes personal details visible in the image and incurs API usage costs. The server uses a generic filename and omits chat context. Only enable processing for documents the office is authorized to share. A PDF may contain multiple pages. Include that in usage planning.
+Eligible incoming JPG, PNG, WebP and PDF attachments up to 10 MB are sent in full to the OpenAI Responses API using gpt-4.1-mini and store=false. This includes personal details visible in the image and incurs API usage costs. The server uses a generic filename and omits chat context. Only enable processing for documents the office is authorized to share. A PDF may contain multiple pages. Include that in usage planning.
 
 The inbox and case thread display unverified results under each message. This does not record payments, change customer identity, or create tasks. Review against the original. Unreadable documents and missing fields need human review. Results are stored on the message and removed when it is purged.
 
