@@ -15,6 +15,7 @@ export const optionsSchema = z
       .string()
       .regex(/^[a-z]{2}(_[A-Z]{2})?$/)
       .default('fa'),
+    overdueAlerts: z.boolean().default(false),
     alerts: z.boolean().default(false),
     hour: z.number().int().min(0).max(23).default(8),
     idleHours: z.number().int().min(1).max(720).default(48),

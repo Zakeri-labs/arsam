@@ -1,7 +1,7 @@
 import { supabase } from './supabase';
 import { getBlacklistKeys, isBlacklisted } from './blacklist';
 import { officeConfig } from './office-analysis';
-import { prioritize, type CaseRow, type Metrics } from './office';
+import { day, prioritize, type Options, type CaseRow, type Metrics } from './office';
 
 export async function officeData() {
   const [blocked, config, stats] = await Promise.all([
@@ -32,11 +32,75 @@ export async function officeData() {
   return { rows, metrics, options: config.options };
 }
 
+type NoticeKind = 'daily' | 'overdue' | 'test';
+
+export async function notifyManager(
+  options: Options,
+  kind: NoticeKind,
+  summary: string,
+  batch?: { id: string; due: string }[],
+) {
+  const slot =
+    kind === 'overdue'
+      ? crypto.randomUUID()
+      : kind === 'test'
+        ? 'test-' + new Date().toISOString().slice(0, 16)
+        : new Date(Date.now() + 14400000).toISOString().slice(0, 13);
+  if (batch) {
+    const { data, error } = await supabase.rpc('office_reserve_alert', { batch, notice_slot: slot });
+    if (error) throw new Error('alert lock');
+    if (!data) return false;
+    summary = 'هشدار مهلت گذشته · ' + data + ' پرونده نیاز به پیگیری فوری دارد.';
+  } else {
+    const claim = await supabase.from('office_notices').insert({ slot, kind });
+    if (claim.error?.code === '23505') return false;
+    if (claim.error) throw new Error('notification lock');
+  }
+  const key = process.env.D360_API_KEY?.trim() || process.env['360_DIALOG']?.trim();
+  let errorCode: string | null = 'connector';
+  let id: string | null = null;
+  if (key) {
+    try {
+      const sent = await fetch('https://waba-v2.360dialog.io/messages', {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+        headers: { 'D360-API-KEY': key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          to: options.manager,
+          type: 'template',
+          template: {
+            name: options.template,
+            language: { code: options.language },
+            components: [{ type: 'body', parameters: [{ type: 'text', text: summary }] }],
+          },
+        }),
+      });
+      const body = await sent.json().catch(() => null);
+      const code = body?.error?.code;
+      if (sent.ok && typeof body?.messages?.[0]?.id === 'string') {
+        id = body.messages[0].id;
+        errorCode = null;
+      } else errorCode = Number.isInteger(code) ? 'WA ' + code : 'HTTP ' + sent.status;
+    } catch {
+      errorCode = 'network';
+    }
+  }
+  const { error } = await supabase
+    .from('office_notices')
+    .update({ status: errorCode ? 'failed' : 'accepted', error_code: errorCode, provider_id: id })
+    .eq('slot', slot);
+  if (error || errorCode) throw new Error('notification failed');
+  return true;
+}
+
 export async function digest() {
   const { options } = await officeConfig();
-  const now = new Date(Date.now() + 14400000);
-  const hour = now.getUTCHours();
-  if (!options.alerts || !options.manager || !options.template || hour < options.hour || hour > 20) return;
+  if (!options.alerts || !options.manager || !options.template) return;
+  const hour = new Date(Date.now() + 14400000).getUTCHours();
+  const scheduled = hour === options.hour || hour === Math.min(20, options.hour + 6);
+  if (!scheduled && !options.overdueAlerts) return;
   const { rows, metrics } = await officeData();
   const { tasks, unassigned } = prioritize(rows, metrics.waiting, options.idleHours);
   const open = tasks.filter((t) => !t.closed);
@@ -44,50 +108,32 @@ export async function digest() {
   const debts = tasks.filter((t) => t.balance > 0).length;
   const stalled = open.filter((t) => t.idle).length;
   const count = metrics.waiting.length;
-  if (
-    hour !== options.hour &&
-    ((!urgent && !debts && !stalled && !count) || hour !== Math.min(options.hour + 6, 20))
-  )
-    return;
-  const key = process.env.D360_API_KEY?.trim() || process.env['360_DIALOG']?.trim();
-  if (!key) throw new Error('manager connector missing');
-  const slot = now.toISOString().slice(0, 13);
-  const claim = await supabase.from('office_notices').insert({ slot });
-  if (claim.error?.code === '23505') return;
-  if (claim.error) throw new Error('notification lock');
-  // Never put customer names, amounts, phone numbers or chat content in a template.
-  const summary =
-    'کار باز ' +
-    open.length +
-    '، فوری ' +
-    urgent +
-    '، بی‌پاسخ ' +
-    count +
-    '، بدون پرونده ' +
-    unassigned.length +
-    '، متوقف ' +
-    stalled +
-    '، مطالبات ' +
-    debts;
-  const sent = await fetch('https://waba-v2.360dialog.io/messages', {
-    method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(10000),
-    headers: { 'D360-API-KEY': key, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      messaging_product: 'whatsapp',
-      to: options.manager,
-      type: 'template',
-      template: {
-        name: options.template,
-        language: { code: options.language },
-        components: [{ type: 'body', parameters: [{ type: 'text', text: summary }] }],
-      },
-    }),
-  });
-  await supabase
-    .from('office_notices')
-    .update({ status: sent.ok ? 'accepted' : 'failed' })
-    .eq('slot', slot);
-  if (!sent.ok) throw new Error('notification failed');
+  const jobs: Promise<boolean>[] = [];
+  if (options.overdueAlerts) {
+    const today = day();
+    const batch = open.flatMap(({ row }) =>
+      (row.office_work?.steps || []).flatMap((s) =>
+        !s.done && s.due && s.due < today ? [{ id: row.id, due: s.due }] : [],
+      ),
+    );
+    if (batch.length) jobs.push(notifyManager(options, 'overdue', '', batch));
+  }
+  if (scheduled && (hour === options.hour || urgent || debts || stalled || count)) {
+    const summary =
+      'کار باز ' +
+      open.length +
+      '، فوری ' +
+      urgent +
+      '، بی‌پاسخ ' +
+      count +
+      '، بدون پرونده ' +
+      unassigned.length +
+      '، متوقف ' +
+      stalled +
+      '، مطالبات ' +
+      debts;
+    jobs.push(notifyManager(options, 'daily', summary));
+  }
+  const results = await Promise.allSettled(jobs);
+  if (results.some((r) => r.status === 'rejected')) throw new Error('notification failed');
 }
