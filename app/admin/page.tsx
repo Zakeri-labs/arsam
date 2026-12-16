@@ -12,6 +12,7 @@ import {
 import { toast, Toaster } from 'sonner';
 import QMSScreen from '@/components/qms-screen';
 import type { Contact } from '@/lib/customer-cases';
+import * as Tabs from '@radix-ui/react-tabs';
 import OfficeBoard from '@/components/office-board';
 import CustomersScreen from '@/components/customers-screen';
 import WhatsAppScreen from '@/components/whatsapp-screen';
@@ -1214,13 +1215,27 @@ export default function AdminPage() {
       return matchSearch && matchSource;
     });
 
+    const tabStyle = 'flex min-h-11 items-center justify-center gap-2 rounded-xl px-2 py-2 text-xs font-bold text-white/70 hover:text-white focus-visible:outline-2 focus-visible:outline-white data-[state=active]:bg-gold data-[state=active]:text-[#0f1e37] sm:px-5 sm:text-sm';
+
     return (
-      <div className="space-y-4 animate-fadeIn text-white" dir="rtl">
-        <OfficeBoard refreshRequests={fetchRequests} />
+      <Tabs.Root defaultValue="priority" className="space-y-4 animate-fadeIn text-white" dir="rtl">
+        <Tabs.List aria-label="نمایش پرونده‌ها" className="grid grid-cols-2 gap-1 rounded-2xl border border-white/10 bg-[#0b172a] p-1 sm:flex sm:w-fit">
+          <Tabs.Trigger value="priority" className={tabStyle}>
+            اولویت تماس امروز
+          </Tabs.Trigger>
+          <Tabs.Trigger value="requests" className={tabStyle}>
+            <span>درخواست‌ها و تسک‌های ادامه‌دار</span>
+            <span className="rounded-full border border-current px-2 text-xs tabular-nums">{filteredRequests.length}</span>
+          </Tabs.Trigger>
+        </Tabs.List>
+        <Tabs.Content value="priority" forceMount className="data-[state=inactive]:hidden">
+          <OfficeBoard refreshRequests={fetchRequests} />
+        </Tabs.Content>
+        <Tabs.Content value="requests" className="space-y-4">
         {/* Header, Source Filters & Search */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#0b172a] p-4 rounded-2xl border border-white/10 shadow-lg">
           <div>
-            <h2 className="text-base font-black text-white">درخواست‌ها و تسک‌های ادامه‌دار ({filteredRequests.length})</h2>
+            <h2 className="text-base font-black text-white">مدیریت درخواست‌ها</h2>
             <p className="text-[11px] text-white/40 mt-0.5">مدیریت پرونده‌ها، گردش کار، فازهای اجرایی و مدارک مشتریان</p>
           </div>
 
@@ -1430,7 +1445,8 @@ export default function AdminPage() {
             </div>
           </div>
         )}
-      </div>
+        </Tabs.Content>
+      </Tabs.Root>
     );
   };
 
