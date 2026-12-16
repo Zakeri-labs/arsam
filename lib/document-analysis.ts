@@ -1,3 +1,4 @@
+import { trackUsage } from './office-usage';
 import { supabase } from './supabase';
 import { documentFormat, documentSchema } from './document-fields';
 import { activeStarts } from './processing-settings';
@@ -57,6 +58,7 @@ async function analyze(job: Claim, key: string, until: number, since: string) {
     return false;
   }
   const result = await response.json();
+  await trackUsage('document', result.usage);
   if (result.status !== 'completed' || !Array.isArray(result.output)) return false;
   const message = result.output.find((item: { type: string }) => item.type === 'message');
   const part = message?.content?.find((item: { type: string }) => item.type === 'output_text');

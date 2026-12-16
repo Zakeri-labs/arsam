@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import OfficePush from './office-push';
 import OfficeMonitor from './office-monitor';
 import { toast } from 'sonner';
 import { confirmDialog } from './confirm-dialog';
@@ -122,6 +123,28 @@ export default function OfficeSettings() {
             onChange={(e) => update({ capacity: Number(e.target.value) })}
           />
         </label>
+        <label>
+          ظرفیت هر همکار در ساعت (مراجعه حضوری)
+          <input
+            className={style}
+            type="number"
+            min={1}
+            max={100}
+            value={o.visitsPerHour}
+            onChange={(e) => update({ visitsPerHour: Number(e.target.value) })}
+          />
+        </label>
+        <label>
+          ظرفیت هر همکار در ساعت (درخواست تلفنی)
+          <input
+            className={style}
+            type="number"
+            min={1}
+            max={100}
+            value={o.callsPerHour}
+            onChange={(e) => update({ callsPerHour: Number(e.target.value) })}
+          />
+        </label>
       </div>
       <label className="flex items-center gap-2 font-bold">
         <input type="checkbox" checked={o.alerts} onChange={(e) => update({ alerts: e.target.checked })} />
@@ -188,7 +211,97 @@ export default function OfficeSettings() {
       <button className="rounded-lg bg-gold px-4 py-2 font-bold text-[#07111f]" onClick={save}>
         ذخیره تنظیمات دفتر
       </button>
+      <PhoneConnection />
+      <OfficePush />
       <OfficeMonitor config={config} dirty={dirty} />
     </fieldset>
+  );
+}
+
+function PhoneConnection() {
+  const url = '/api/office/calls/config';
+  const [active, setActive] = useState<boolean>();
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void fetch(url, { cache: 'no-store' })
+      .then(async (r) => {
+        if (r.ok) setActive((await r.json()).active);
+      })
+      .catch(() => {});
+  }, []);
+  async function change(disable: boolean) {
+    if (
+      !(await confirmDialog({
+        title: 'اتصال تلفن دفتر',
+        message:
+          'کلید قبلی بلافاصله از کار می‌افتد. برای دریافت تماس‌ها، سرویس تلفنی باید رویداد سازگار ارسال کند.',
+        confirmText: disable ? 'قطع اتصال' : 'ساخت کلید',
+      }))
+    )
+      return;
+    setBusy(true);
+    try {
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: disable ? 'disable' : 'rotate' }),
+      });
+      if (!r.ok) throw Error();
+      const result = await r.json();
+      setActive(result.active);
+      setToken(result.token || '');
+    } catch {
+      toast.error('تغییر اتصال تلفن انجام نشد.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details className="space-y-2 border-t border-white/10 pt-4">
+      <summary className="cursor-pointer font-bold text-gold">
+        اتصال سیستم تلفنی · {active === undefined ? 'وضعیت نامشخص' : active ? 'کلید ساخته شده' : 'غیرفعال'}
+      </summary>
+      <p>
+        برای ثبت خودکار، سرویس تلفن باید تماس‌های بی‌پاسخ را با قالب زیر به این آدرس بفرستد. ثبت دستی در
+        اولویت تماس امروز در دسترس است.
+      </p>
+      <div dir="ltr" className="break-all rounded bg-black/20 p-2">
+        POST https://www.abuarsam.com/api/office/calls
+        <br />
+        Authorization: Bearer TOKEN
+        <br />
+        Content-Type: application/json
+        <br />
+        {JSON.stringify({
+          event: 'missed',
+          id: 'unique-call-id',
+          phone: '968XXXXXXXX',
+          occurredAt: 'YYYY-MM-DDTHH:mm:ssZ',
+        })}
+      </div>
+      <button
+        type="button"
+        className="me-4 text-gold"
+        disabled={busy || active === undefined}
+        onClick={() => change(false)}
+      >
+        {active ? 'تعویض کلید' : 'ساخت کلید اتصال'}
+      </button>
+      {active && (
+        <button type="button" className="text-red-300" disabled={busy} onClick={() => change(true)}>
+          قطع اتصال
+        </button>
+      )}
+      {token && (
+        <label className="block">
+          این کلید تنها یک بار نمایش داده می‌شود. آن را فقط در سرویس تلفنی وارد کنید.
+          <input className={style} readOnly dir="ltr" value={token} onFocus={(e) => e.target.select()} />
+          <button type="button" onClick={() => setToken('')}>
+            پنهان کردن کلید
+          </button>
+        </label>
+      )}
+    </details>
   );
 }

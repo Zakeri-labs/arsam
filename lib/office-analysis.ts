@@ -1,3 +1,4 @@
+import { trackUsage } from './office-usage';
 import type { DocumentResult } from './document-fields';
 import { z } from 'zod';
 import { supabase } from './supabase';
@@ -150,6 +151,7 @@ export async function analyzeNext(until: number) {
   });
   if (!response.ok) throw new Error('analysis HTTP ' + response.status);
   const output = await response.json();
+  await trackUsage('analysis', output.usage);
   if (output.status !== 'completed') return false;
   const result = resultSchema.parse(
     JSON.parse(output.output.find((item: { type: string }) => item.type === 'message').content[0].text),

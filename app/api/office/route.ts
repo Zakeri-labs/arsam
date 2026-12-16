@@ -39,8 +39,23 @@ export async function GET(req: Request) {
     return Response.json(files.filter(Boolean), { headers: { 'Cache-Control': 'no-store' } });
   }
   const { rows, metrics, options } = await officeData();
+  const blocked = await getBlacklistKeys({ strict: true });
+  const calls = await supabase
+    .from('office_calls')
+    .select('id,phone,occurred_at,resolved_at')
+    .is('resolved_at', null)
+    .order('occurred_at', { ascending: false });
+  if (calls.error) return status(503);
   return Response.json(
-    { rows, metrics, idleHours: options.idleHours, capacity: options.capacity },
+    {
+      rows,
+      metrics,
+      missed: calls.data.filter((c) => !isBlacklisted(blocked, c.phone)),
+      idleHours: options.idleHours,
+      capacity: options.capacity,
+      visitsPerHour: options.visitsPerHour,
+      callsPerHour: options.callsPerHour,
+    },
     { headers: { 'Cache-Control': 'no-store' } },
   );
 }

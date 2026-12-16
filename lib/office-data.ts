@@ -15,7 +15,7 @@ export async function officeData() {
     const { data, error } = await supabase
       .from('requests')
       .select(
-        'id,name,phone,service_title,created_at,queue_status,office_work(steps,summary,worth,next_action,editor,updated_at),office_ledger(kind,baisa,reference,source_id,actor,created_at),office_links(message_id,proposal,dismissed)',
+        'id,name,phone,service_title,created_at,source,queue_status,office_work(steps,summary,worth,next_action,editor,updated_at),office_ledger(kind,baisa,reference,source_id,actor,created_at),office_links(message_id,proposal,dismissed)',
       )
       .order('created_at', { ascending: false })
       .order('id')

@@ -1,3 +1,4 @@
+import { dailyPush } from '@/lib/office-push';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import { supabase } from '@/lib/supabase';
 import { digest } from '@/lib/office-data';
@@ -18,6 +19,7 @@ export async function GET(req: Request) {
     }
     const tasks = await Promise.allSettled([
       digest(),
+      dailyPush(),
       (async () => {
         for (let n = 0; n < 6 && until - Date.now() > 18000; n++) if (!(await analyzeNext(until))) break;
       })(),

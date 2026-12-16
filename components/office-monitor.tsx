@@ -23,6 +23,17 @@ const labels: Record<string, string> = {
 };
 type Failure = { id: string; stage: string; suffix: string; expired: string; sent_at: string };
 type Report = {
+  usage?:
+    | {
+        stage: string;
+        model: string;
+        calls: number;
+        seconds: number;
+        tokens: number;
+        usd: number;
+        unpriced: number;
+      }[]
+    | null;
   history: { slot: string; kind: string; status: string; error_code: string | null; created_at: string }[];
   failed: Failure[];
   count: number;
@@ -127,6 +138,27 @@ export default function OfficeMonitor({
       )}
       {data && (
         <>
+          <h4 className="font-bold text-gold">مصرف OpenAI در ۳۰ روز اخیر</h4>
+          {data.usage ? (
+            <div className="space-y-1">
+              <p>
+                هزینه تخمینی ثبت‌شده · {data.usage.reduce((n, r) => n + Number(r.usd), 0).toFixed(5)} دلار
+              </p>
+              {data.usage.map((r) => (
+                <p key={r.model + r.stage}>
+                  {labels[r.stage]} · <bdi>{r.model}</bdi> · {r.calls} درخواست ·{' '}
+                  {r.stage === 'voice' ? r.seconds + ' ثانیه' : r.tokens + ' توکن'} ·{' '}
+                  {Number(r.usd).toFixed(5)} دلار {r.unpriced > 0 && ' · بدون نرخ یا آمار مصرف ' + r.unpriced}
+                </p>
+              ))}
+              <p className="text-white/70">
+                از زمان انتشار، بر اساس پاسخ‌های ثبت‌شده و نرخ استاندارد. تلاش‌های مجدد هم شمرده می‌شوند.
+                هزینه نهایی را در صورتحساب OpenAI بررسی کنید.
+              </p>
+            </div>
+          ) : (
+            <p>آمار مصرف در دسترس نیست.</p>
+          )}
           <h4 className="font-bold">پردازش‌های ناموفق ({data.count})</h4>
           <p className="text-white/70">
             حداکثر ۵۰ مورد پس از سه تلاش، فقط از زمان فعال‌سازی هر سرویس. زمان‌ها به وقت مسقط هستند.

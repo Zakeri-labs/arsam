@@ -19,6 +19,8 @@ export const optionsSchema = z
     alerts: z.boolean().default(false),
     hour: z.number().int().min(0).max(23).default(8),
     idleHours: z.number().int().min(1).max(720).default(48),
+    visitsPerHour: z.number().int().min(1).max(100).default(3),
+    callsPerHour: z.number().int().min(1).max(100).default(6),
     capacity: z.number().int().min(1).max(500).default(15),
   })
   .strict();
@@ -81,7 +83,9 @@ export type Work = z.infer<typeof workSchema> & {
   updated_at: string;
   editor: string | null;
 };
+export type MissedCall = { id: string; phone: string; occurred_at: string; resolved_at: string | null };
 export type CaseRow = {
+  source?: string;
   id: string;
   name: string;
   phone: string;
@@ -159,4 +163,41 @@ export function statedDeadline(text: string) {
   const month = months.findIndex((m) => m.split(' ').includes(match[2].toLowerCase())) + 1;
   const value = match[3] + '-' + String(month).padStart(2, '0') + '-' + match[1].padStart(2, '0');
   return z.string().date().safeParse(value).success ? value : null;
+}
+
+export function workload(
+  hours: Metrics['hours'],
+  rows: CaseRow[],
+  rates: { capacity: number; visitsPerHour: number; callsPerHour: number },
+  now = Date.now(),
+) {
+  const slots = new Map<
+    string,
+    { weekday: number; hour: number; messages: number; visits: number; calls: number }
+  >();
+  const slot = (weekday: number, hour: number) => {
+    const key = weekday + '-' + hour;
+    if (!slots.has(key)) slots.set(key, { weekday, hour, messages: 0, visits: 0, calls: 0 });
+    return slots.get(key)!;
+  };
+  for (const h of hours) slot(h.weekday, h.hour).messages += h.volume;
+  for (const r of rows) {
+    if (r.source !== 'phone' && r.source !== 'qms') continue;
+    const time = Date.parse(r.created_at);
+    if (!Number.isFinite(time) || time < now - 30 * 86400000 || time > now) continue;
+    const local = new Date(time + 14400000);
+    const s = slot(local.getUTCDay() || 7, local.getUTCHours());
+    if (r.source === 'phone') s.calls++;
+    else s.visits++;
+  }
+  const occurrences = Array<number>(8).fill(0);
+  for (let i = 0; i < 30; i++) occurrences[new Date(now + 14400000 - i * 86400000).getUTCDay() || 7]++;
+  return [...slots.values()]
+    .map((s) => ({
+      ...s,
+      load:
+        (s.messages / rates.capacity + s.visits / rates.visitsPerHour + s.calls / rates.callsPerHour) /
+        occurrences[s.weekday],
+    }))
+    .sort((a, b) => b.load - a.load);
 }

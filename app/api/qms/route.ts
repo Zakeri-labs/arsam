@@ -31,7 +31,7 @@ export async function POST(request: Request) {
       const { count, error: countError } = await supabase
         .from('requests')
         .select('*', { count: 'exact', head: true })
-        .eq('source', 'qms')
+        .eq('source', 'qms').not('queue_number', 'is', null)
         .gte('created_at', todayStart.toISOString());
 
       if (!countError && typeof count === 'number') {
@@ -41,7 +41,7 @@ export async function POST(request: Request) {
         const { count: totalCount } = await supabase
           .from('requests')
           .select('*', { count: 'exact', head: true })
-          .eq('source', 'qms');
+          .eq('source', 'qms').not('queue_number', 'is', null);
         queueNumber = START_NUMBER + (totalCount || 0);
       }
     } catch (e) {
