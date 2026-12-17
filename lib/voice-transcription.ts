@@ -1,6 +1,7 @@
 import { trackUsage } from './office-usage';
 import { supabase } from './supabase';
 import { activeStarts } from './processing-settings';
+import { getBlacklistKeys } from './blacklist';
 import { MEDIA_BUCKET } from './whatsapp';
 
 interface Claim {
@@ -60,6 +61,48 @@ async function convert(job: Claim, key: string, until: number, since: string) {
     .update({ voice_text: text, voice_claim: null, voice_retry_at: null, voice_requested_language: null })
     .eq('kind', 'voice').eq('voice_claim', job.claim_id);
   return !saved.error;
+}
+
+// A manual archive request is scoped to one message. Keep the automatic
+// queue cutoff and all other archived messages unchanged.
+export async function transcribeArchive(id: string, language: string) {
+  const since = (await activeStarts())?.voice;
+  const key = process.env.OPENAI_API_KEY?.trim();
+  if (!since || !key) return new Response(null, { status: 503 });
+  const { data: row, error } = await supabase.from('whatsapp_messages')
+    .select('chat_key,media_path,voice_text')
+    .eq('id', id).eq('kind', 'voice').lt('sent_at', since).maybeSingle();
+  if (error) return new Response(null, { status: 503 });
+  if (!row?.media_path || (await getBlacklistKeys({ strict: true })).has(row.chat_key))
+    return new Response(null, { status: 404 });
+  const reply = (transcript: string) =>
+    Response.json({ transcript }, { headers: { 'Cache-Control': 'no-store' } });
+  if (row.voice_text) return reply(row.voice_text);
+
+  const claim = crypto.randomUUID();
+  const until = Date.now() + 48_000;
+  const locked = await supabase.from('whatsapp_messages')
+    .update({ voice_claim: claim, voice_retry_at: new Date(until + 15000).toISOString() })
+    .eq('id', id).eq('kind', 'voice').eq('media_path', row.media_path)
+    .lt('sent_at', since).is('voice_text', null)
+    .or('voice_claim.is.null,voice_retry_at.lte.' + new Date().toISOString())
+    .select('id').maybeSingle();
+  if (locked.error || !locked.data) return new Response(null, { status: locked.error ? 503 : 409 });
+  try {
+    const ok = await convert({ claim_id: claim, object_path: row.media_path, requested_language: language },
+      key, until, since);
+    if (ok) {
+      const saved = await supabase.from('whatsapp_messages').select('voice_text')
+        .eq('id', id).eq('chat_key', row.chat_key).maybeSingle();
+      if (saved.data?.voice_text) return reply(saved.data.voice_text);
+    }
+    return new Response(null, { status: 502 });
+  } catch {
+    return new Response(null, { status: 502 });
+  } finally {
+    await supabase.from('whatsapp_messages').update({ voice_claim: null, voice_retry_at: null })
+      .eq('id', id).eq('voice_claim', claim);
+  }
 }
 
 // Do not fail a webhook after the message has been stored. Failed claims expire

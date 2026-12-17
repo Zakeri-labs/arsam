@@ -35,7 +35,7 @@ interface Message {
   transcript?: string | null;
   documentResult?: DocumentResult;
   documentState?: 'queued' | 'processing' | 'failed';
-  voiceState?: 'queued' | 'processing' | 'failed' | 'ready';
+  voiceState?: 'archive' | 'queued' | 'processing' | 'failed' | 'ready';
   mediaUrl: string | null;
   mediaMime: string | null;
   mediaName: string | null;
@@ -51,15 +51,21 @@ const time = (iso: string) =>
 const preview = (c: Conversation) =>
   `${c.lastFromMe ? 'شما: ' : ''}${c.lastBody || KIND_LABEL[c.lastKind] || 'پیام'}`;
 
-function VoiceProgress({ message }: { message: Message }) {
+type ArchiveResult = { busy?: boolean; transcript?: string; error?: string };
+type ArchiveAction = (id: string, language: string) => void;
+function VoiceProgress({ message, result, transcribe }: {
+  message: Message; result?: ArchiveResult; transcribe: ArchiveAction;
+}) {
   const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
-  const [language, setLanguage] = useState('fa');
+  const archive = message.voiceState === 'archive';
+  const [language, setLanguage] = useState(archive ? 'auto' : 'fa');
   useEffect(() => {
     if (state !== 'saved') return;
     const timer = setTimeout(() => setState('idle'), POLL_MS + 2000);
     return () => clearTimeout(timer);
   }, [state]);
   async function retry() {
+    if (archive) return transcribe(message.id, language);
     setState('saving');
     try {
       const res = await fetch('/api/whatsapp/voice', {
@@ -72,7 +78,8 @@ function VoiceProgress({ message }: { message: Message }) {
     }
   }
   return <div role="status" className="text-[11px] leading-5 text-white/70">
-    {message.voiceState === 'queued' || state === 'saved' ? 'در صف تبدیل به متن'
+    {result?.error && <p className="text-amber-200">{result.error}</p>}
+    {result?.busy ? 'در حال تبدیل ویس به متن…' : message.voiceState === 'queued' || state === 'saved' ? 'در صف تبدیل به متن'
       : message.voiceState === 'processing' ? 'در حال تبدیل یا انتظار برای تلاش مجدد'
       : <>
         {state === 'error' ? 'ثبت درخواست مجدد ناموفق بود' : message.voiceState === 'failed' && 'تبدیل ویس ناموفق بود'}
@@ -84,8 +91,8 @@ function VoiceProgress({ message }: { message: Message }) {
           <option value="en">English</option>
           <option value="auto">تشخیص خودکار</option>
         </select>
-        <button type="button" className="mr-2 py-2 font-bold text-gold" onClick={retry} disabled={state === 'saving'}>
-          {state === 'saving' ? 'در حال ثبت…' : message.voiceState === 'ready' ? 'تبدیل دوباره' : 'تلاش مجدد'}
+        <button type="button" className="rounded-lg bg-gold/10 px-3 py-2 font-bold text-gold" onClick={retry} disabled={state === 'saving'}>
+          {archive ? 'تبدیل به متن (Transcribe)' : state === 'saving' ? 'در حال ثبت…' : message.voiceState === 'ready' ? 'تبدیل دوباره' : 'تلاش مجدد'}
         </button>
         </div>
       </>}
@@ -132,16 +139,50 @@ function DocumentReview({ message }: { message: Message }) {
   </div>;
 }
 
-function MessageBody({ m }: { m: Message }) {
+// Signed URLs rotate on every poll. Updating an audio element's src resets
+// playback, even when the recording itself hasn't changed.
+function VoicePlayer({ url }: { url: string }) {
+  const [source, setSource] = useState(url);
+  const [failure, setFailure] = useState(false);
+  const player = useRef<HTMLAudioElement>(null);
+  const position = useRef(0);
+  const loaded = useRef(Date.now());
+  useEffect(() => {
+    const el = player.current;
+    if (el && el.paused && !el.currentTime && Date.now() - loaded.current > 45 * 60_000) {
+      setSource(url);
+      loaded.current = Date.now();
+    }
+  }, [url]);
+  return <>
+    <audio ref={player} controls preload="metadata" src={source} className="h-9 w-60 max-w-full"
+      onTimeUpdate={e => { if (!e.currentTarget.error) position.current = e.currentTarget.currentTime; }}
+      onLoadedMetadata={e => {
+        setFailure(false);
+        if (position.current > 0) e.currentTarget.currentTime = position.current;
+      }}
+      onError={() => setFailure(true)} />
+    {failure && <button type="button" className="text-xs text-gold" onClick={() => {
+      if (source === url) player.current?.load();
+      else setSource(url);
+    }}>بارگذاری دوباره ویس</button>}
+  </>;
+}
+
+function MessageBody({ m, result, transcribe }: {
+  m: Message; result?: ArchiveResult; transcribe: ArchiveAction;
+}) {
+  const transcript = m.transcript || result?.transcript;
   const media = m.mediaUrl;
   return (
     <div className="space-y-1.5">
-      {media && m.kind === 'voice' && <audio controls preload="none" src={media} className="h-9 w-60 max-w-full" />}
-      {m.voiceState && <VoiceProgress key={m.id + m.voiceState} message={m} />}
-      {m.kind === 'voice' && m.transcript && (
+      {media && m.kind === 'voice' && <VoicePlayer key={m.id} url={media} />}
+      {m.voiceState && !(m.voiceState === 'archive' && transcript) &&
+        <VoiceProgress key={m.id + m.voiceState} message={m} result={result} transcribe={transcribe} />}
+      {m.kind === 'voice' && transcript && (
         <div className="border-t border-white/10 pt-2">
           <span className="text-[11px] font-bold text-emerald-300">متن خودکار ویس</span>
-          <p dir="auto" className="whitespace-pre-wrap break-words text-[13px] leading-6">{m.transcript}</p>
+          <p dir="auto" className="whitespace-pre-wrap break-words text-[13px] leading-6">{transcript}</p>
         </div>
       )}
       {media && (m.kind === 'image' || m.kind === 'sticker') && (
@@ -209,6 +250,24 @@ function Thread({ chat, onRead, readAt, caseId }: { caseId?: string; chat: Pick<
   const [onlyCase,setOnlyCase]=useState(false);
   const filtered = filter !== 'all' || priority !== 'all' || onlyCase;
   const [cases,setCases]=useState<Destination[]>([]);
+  const [archives, setArchives] = useState<Map<string, ArchiveResult>>(() => new Map());
+  async function transcribe(id: string, language: string) {
+    const update = (value: ArchiveResult) => setArchives(prev => new Map(prev).set(id, value));
+    update({ busy: true });
+    try {
+      const response = await fetch('/api/whatsapp/voice', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, language }),
+      });
+      if (response.status === 409) return update({ error: 'این ویس در حال پردازش است. کمی بعد دوباره بررسی کنید.' });
+      if (!response.ok) throw Error();
+      const { transcript } = await response.json();
+      if (!transcript) throw Error();
+      update({ transcript });
+    } catch {
+      update({ error: 'تبدیل ویس انجام نشد. دوباره تلاش کنید.' });
+    }
+  }
   const [thread, setThread] = useState<ThreadState | null>(null);
   const [failure, setFailure] = useState<Mode | null>(null);
   const [older, setOlder] = useState(false);
@@ -362,7 +421,7 @@ function Thread({ chat, onRead, readAt, caseId }: { caseId?: string; chat: Pick<
             )}
             <div className={`flex ${m.fromMe ? 'justify-start' : 'justify-end'}`}>
               <div className={`max-w-[85%] rounded-2xl px-3 py-2 text-white ${m.fromMe ? 'bg-emerald-500/15' : 'bg-white/[0.06]'}`}>
-                <MessageBody m={m} />
+                <MessageBody m={m} result={archives.get(m.id)} transcribe={transcribe} />
                 {m.office&&<OfficeMessage id={m.id} info={m.office} cases={cases} reload={()=>{request.current?.abort();request.current=null;setThread(null);void load('initial')}}/>}
                 <p className="mt-1 text-[9.5px] text-white/50">{m.fromMe ? 'دفتر · ' : ''}{time(m.sentAt)}</p>
               </div>

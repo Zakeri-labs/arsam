@@ -315,7 +315,7 @@ export async function getThread(chatKey: string, before?: ThreadCursor | null) {
   // Fetch only the requested page. A missing voice migration must not break the inbox.
   const voiceIds = rows.filter(r => r.kind === 'voice').map(r => r.id);
   const transcripts = new Map<string, string>();
-  const voiceStates = new Map<string, 'queued' | 'processing' | 'failed' | 'ready'>();
+  const voiceStates = new Map<string, 'archive' | 'queued' | 'processing' | 'failed' | 'ready'>();
   const starts = rows.some(r => ['voice', 'document', 'image'].includes(r.kind)) ? await activeStarts() : null;
   const since = starts?.voice;
   if (voiceIds.length) {
@@ -324,6 +324,8 @@ export async function getThread(chatKey: string, before?: ThreadCursor | null) {
     if (voiceError && voiceError.code !== '42703') console.error('Voice lookup failed', voiceError.code);
     for (const voice of voices ?? []) {
       if (voice.voice_text) transcripts.set(voice.id, voice.voice_text);
+      if (since && voice.media_path && Date.parse(voice.sent_at) < Date.parse(since) && !voice.voice_text)
+        voiceStates.set(voice.id, 'archive');
       if (since && voice.media_path && Date.parse(voice.sent_at) >= Date.parse(since)) {
         if (voice.voice_text && !voice.voice_requested_language) {
           voiceStates.set(voice.id, 'ready');
