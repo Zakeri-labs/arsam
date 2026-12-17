@@ -22,6 +22,7 @@ export const optionsSchema = z
     leadDays: z.number().int().min(1).max(30).default(3),
     casesPerDay: z.number().int().min(1).max(500).default(8),
     overdueAlerts: z.boolean().default(false),
+    pendingAlerts: z.boolean().default(false),
     alerts: z.boolean().default(false),
     hour: z.number().int().min(0).max(23).default(8),
     idleHours: z.number().int().min(1).max(720).default(48),

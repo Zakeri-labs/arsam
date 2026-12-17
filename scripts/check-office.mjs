@@ -262,6 +262,45 @@ assert.equal(board.tasks[0].balance, 1500000);
   assert.equal(await api.notifyManager(options, 'overdue', '', [{ id: 'b', due: '2020-01-01' }]), false);
   assert.equal(calls, 2);
 }
+{
+  const api = {};
+  const options = {manager:'96800000000', template:'test', language:'fa', pendingAlerts:true, alerts:false};
+  let state, saved, sent = 0, approved = false;
+  const table = {
+    select: () => table, eq: () => table,
+    maybeSingle: async () => ({data: state}),
+    insert: async () => { if (state) return {error:{code:'23505'}}; state={status:'sending'}; return {}; },
+    update: value => { if (value.office_options) saved = value; else state=value; return table; },
+  };
+  const mock = async (_, req) => {
+    if (req.method === 'POST') { sent++; return Response.json({messages:[{id:'test'}]}); }
+    return Response.json({waba_templates:[{name:'test',language:'fa',status:approved?'APPROVED':'PENDING',components:[{type:'BODY',text:'Report {{1}}'}]}]});
+  };
+  const code = ts.transpileModule(readFileSync(new URL('../lib/office-data.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  new Function('exports','require','process','fetch',code)(api,
+    () => ({supabase:{from:()=>table},officeConfig:async()=>({revision:7,options})}),
+    {env:{D360_API_KEY:'mock'}},mock);
+  await api.activateAlerts(options,7);
+  assert.equal(sent,0);
+  approved=true;
+  await api.activateAlerts(options,6);
+  assert.equal(sent,0);
+  await Promise.all([api.activateAlerts(options,7),api.activateAlerts(options,7)]);
+  assert.equal(sent,1);
+  for(const status of ['accepted','sent','failed']){
+    state.status=status;
+    await api.activateAlerts(options,7);
+    assert.equal(saved,undefined);
+  }
+  state.status='delivered';
+  await api.activateAlerts(options,7);
+  assert.equal(saved.office_options.alerts,true);
+  assert.equal(saved.office_options.pendingAlerts,false);
+  assert.equal(saved.office_revision,8);
+  console.log('Approval, revision, duplicate and delivery checks passed without sending');
+}
 const read = (name) =>
   readFileSync(new URL('../supabase_migration_whatsapp_' + name + '.sql', import.meta.url), 'utf8');
 const claim = async () => (await db.query('select * from office_claim_next()')).rows[0];

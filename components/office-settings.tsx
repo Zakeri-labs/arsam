@@ -47,13 +47,13 @@ export default function OfficeSettings() {
   async function save() {
     if (!config) return;
     if (
-      o.alerts &&
+      (o.alerts || o.pendingAlerts) &&
       !(await confirmDialog({
         title: 'تأیید شماره خصوصی مدیر',
         message:
-          'گزارش آماری دفتر با قالب واتساپ به شماره +' +
+          (o.pendingAlerts ? 'پس از تأیید قالب، یک پیام آزمایشی ارسال می‌شود. پس از تحویل، هشدارهای انتخابی فعال می‌شوند. شماره +' : 'گزارش آماری دفتر با قالب واتساپ به شماره +') +
           o.manager +
-          ' ارسال خواهد شد. مالکیت این شماره و تأیید قالب را بررسی کرده‌اید؟',
+          ' · شماره را تأیید می‌کنید؟',
         confirmText: 'تأیید شماره و ذخیره',
       }))
     )
@@ -147,14 +147,19 @@ export default function OfficeSettings() {
         </label>
       </div>
       <label className="flex items-center gap-2 font-bold">
-        <input type="checkbox" checked={o.alerts} onChange={(e) => update({ alerts: e.target.checked })} />
-        فعال‌سازی واتساپ خصوصی مدیر
+        <input type="checkbox" checked={o.alerts} onChange={(e) => update({ alerts: e.target.checked, pendingAlerts: false })} />
+        فعال‌سازی فوری واتساپ خصوصی مدیر
       </label>
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={o.pendingAlerts} onChange={e => update({ pendingAlerts: e.target.checked, alerts: false })} />
+        آزمایش خودکار پس از تأیید قالب و فعال‌سازی پس از تحویل پیام
+      </label>
+      {o.pendingAlerts && <p className="text-amber-200">تا تحویل پیام آزمایشی، گزارش‌ها خاموش می‌مانند. ذخیره دوباره تنظیمات، یک آزمایش تازه برنامه‌ریزی می‌کند.</p>}
       <p className="text-white/70">
         گزارش روزانه فقط شامل تعداد کارهاست. در صورت نیاز، یادآوری دوم شش ساعت بعد، حداکثر تا ساعت ۲۰ ارسال
         می‌شود. قالب تأییدشده باید یک متغیر متنی در بدنه داشته باشد.
       </p>
-      <fieldset disabled={!o.alerts} className="grid gap-3 rounded-xl bg-white/5 p-3 sm:grid-cols-2">
+      <fieldset disabled={!o.alerts && !o.pendingAlerts} className="grid gap-3 rounded-xl bg-white/5 p-3 sm:grid-cols-2">
         {(
           [
             ['dailyAlerts', 'گزارش روزانه'],
@@ -199,7 +204,7 @@ export default function OfficeSettings() {
         <input
           type="checkbox"
           checked={o.overdueAlerts}
-          disabled={!o.alerts}
+          disabled={!o.alerts && !o.pendingAlerts}
           onChange={(e) => update({ overdueAlerts: e.target.checked })}
         />
         هشدار جداگانه برای مهلت‌های گذشته، حتی نیمه‌شب

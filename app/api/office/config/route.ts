@@ -17,7 +17,8 @@ export async function PUT(req: Request) {
     !options.success ||
     !Number.isSafeInteger(input.revision) ||
     !['keep', 'now', 'off'].includes(input.mode) ||
-    (options.data.alerts && (!options.data.manager || !options.data.template || options.data.hour > 20))
+    (options.data.pendingAlerts && options.data.alerts) ||
+    ((options.data.pendingAlerts || options.data.alerts) && (!options.data.manager || !options.data.template || options.data.hour > 20))
   )
     return new Response(null, { status: 400 });
   const { data, error } = await supabase

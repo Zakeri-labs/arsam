@@ -1,37 +1,8 @@
 import { requireSuperadmin } from '@/lib/auth-check';
 import { supabase } from '@/lib/supabase';
 import { officeConfig } from '@/lib/office-analysis';
-import { notifyManager } from '@/lib/office-data';
+import { notifyManager, templateStatus } from '@/lib/office-data';
 import { z } from 'zod';
-
-async function templateStatus() {
-  const key = process.env.D360_API_KEY?.trim() || process.env['360_DIALOG']?.trim();
-  if (!key) return 'connector';
-  try {
-    const { options } = await officeConfig();
-    if (!options.template) return 'unset';
-    const response = await fetch('https://waba-v2.360dialog.io/v1/configs/templates', {
-      headers: { 'D360-API-KEY': key },
-      signal: AbortSignal.timeout(7000),
-      redirect: 'error',
-      cache: 'no-store',
-    });
-    if (!response.ok) return 'HTTP ' + response.status;
-    const body = await response.json();
-    const templates = body.waba_templates ?? body.data ?? body.templates;
-    if (!Array.isArray(templates)) return 'unknown';
-    const named = templates.filter(t => t?.name === options.template);
-    if (!named.length) return 'missing';
-    const match = named.find(t => t.language === options.language);
-    if (!match) return 'language';
-    const status = String(match.status).toLowerCase();
-    if (status !== 'approved') return ['pending','rejected','paused','disabled'].includes(status) ? status : 'unknown';
-    const content = match.components?.find((c: {type: string}) => c.type.toUpperCase() === 'BODY');
-    return content?.text?.includes('{{1}}') && !content.text.includes('{{2}}') ? 'approved' : 'parameters';
-  } catch {
-    return 'network';
-  }
-}
 
 export async function GET() {
   const { denied } = await requireSuperadmin();
@@ -48,7 +19,7 @@ export async function GET() {
       .select('id,stage,suffix,sent_at,expired', { count: 'exact' })
       .order('expired')
       .limit(50),
-    templateStatus(),
+    officeConfig().then(config => templateStatus(config.options)),
     supabase.from('office_calls').select('occurred_at').not('external_id', 'is', null)
       .order('occurred_at', { ascending: false }).limit(1).maybeSingle(),
   ]);

@@ -36,6 +36,34 @@ export async function officeData() {
   return { rows, metrics, options: config.options };
 }
 
+export async function templateStatus(options: Options) {
+  const key = process.env.D360_API_KEY?.trim() || process.env['360_DIALOG']?.trim();
+  if (!key) return 'connector';
+  try {
+    if (!options.template) return 'unset';
+    const response = await fetch('https://waba-v2.360dialog.io/v1/configs/templates', {
+      headers: { 'D360-API-KEY': key },
+      signal: AbortSignal.timeout(7000),
+      redirect: 'error',
+      cache: 'no-store',
+    });
+    if (!response.ok) return 'HTTP ' + response.status;
+    const body = await response.json();
+    const templates = body.waba_templates ?? body.data ?? body.templates;
+    if (!Array.isArray(templates)) return 'unknown';
+    const named = templates.filter(t => t?.name === options.template);
+    if (!named.length) return 'missing';
+    const match = named.find(t => t.language === options.language);
+    if (!match) return 'language';
+    const status = String(match.status).toLowerCase();
+    if (status !== 'approved') return ['pending','rejected','paused','disabled'].includes(status) ? status : 'unknown';
+    const content = match.components?.find((c: {type: string}) => c.type.toUpperCase() === 'BODY');
+    return content?.text?.includes('{{1}}') && !content.text.includes('{{2}}') ? 'approved' : 'parameters';
+  } catch {
+    return 'network';
+  }
+}
+
 type NoticeKind = 'payment' | 'stage' | 'near' | 'daily' | 'overdue' | 'test';
 
 export async function notifyManager(
@@ -44,12 +72,13 @@ export async function notifyManager(
   summary: string,
   batch?: { id: string; due: string }[],
   events?: string[],
+  testRevision?: number,
 ) {
   const slot =
     kind === 'overdue' || events
       ? crypto.randomUUID()
       : kind === 'test'
-        ? 'test-' + new Date().toISOString().slice(0, 16)
+        ? testRevision === undefined ? 'test-' + new Date().toISOString().slice(0, 16) : 'activation-' + testRevision
         : new Date(Date.now() + 14400000).toISOString().slice(0, 13);
   if (events) {
     const { data, error } = await supabase.rpc('office_event_claim', {
@@ -109,8 +138,30 @@ export async function notifyManager(
   return true;
 }
 
+export async function activateAlerts(options: Options, revision: number) {
+  if (!options.pendingAlerts || options.alerts || !options.manager || !options.template) return;
+  const { data, error } = await supabase.from('office_notices')
+    .select('status').eq('slot', 'activation-' + revision).maybeSingle();
+  if (error) throw new Error('activation status');
+  if (!data) {
+    if (await templateStatus(options) !== 'approved') return;
+    const current = await officeConfig();
+    if (current.revision !== revision || !current.options.pendingAlerts) return;
+    await notifyManager(options, 'test', 'پیام آزمایشی دفتر ابوآرسام برای بررسی تحویل هشدارهای مدیر.', undefined, undefined, revision);
+    return;
+  }
+  if (!['delivered', 'read'].includes(data.status)) return;
+  const saved = await supabase.from('whatsapp_sync').update({
+    office_options: { ...options, pendingAlerts: false, alerts: true },
+    office_revision: revision + 1,
+  }).eq('id', 1).eq('office_revision', revision);
+  if (saved.error) throw new Error('activation update');
+}
+
 export async function digest() {
-  const { options } = await officeConfig();
+  const { options, revision } = await officeConfig();
+  if (options.pendingAlerts && process.env.VERCEL_ENV === 'production')
+    return activateAlerts(options, revision);
   if (!options.alerts || !options.manager || !options.template) return;
   const hour = new Date(Date.now() + 14400000).getUTCHours();
   const scheduled = options.dailyAlerts && (hour === options.hour || hour === Math.min(20, options.hour + 6));
