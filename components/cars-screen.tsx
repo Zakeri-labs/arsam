@@ -807,6 +807,7 @@ export default function CarsScreen({ initialTab, onTabChange, canDeleteContracts
   // --- ACCOUNTING STATS CALCULATION ---
   const accountingStats = useMemo(() => {
     let netRentalIncome = 0;
+    let officePayments = 0;
     let totalDepositsHeld = 0;
     let netCashBalance = 0;
     let bankReza = 0;
@@ -832,7 +833,8 @@ export default function CarsScreen({ initialTab, onTabChange, canDeleteContracts
       }
 
       if (tx.type === 'rent_fee' || tx.type === 'other_income') {
-        netRentalIncome += tx.amount;
+        if (tx.id.startsWith('office-')) officePayments += tx.amount;
+        else netRentalIncome += tx.amount;
         netCashBalance += tx.amount;
       } else if (tx.type === 'deposit_in') {
         totalDepositsHeld += tx.amount;
@@ -854,7 +856,7 @@ export default function CarsScreen({ initialTab, onTabChange, canDeleteContracts
     }
 
     return {
-      netRentalIncome, totalDepositsHeld, netCashBalance, bankReza, bankMohammadi, cashReza, cashMohammadi,
+      netRentalIncome, officePayments, totalDepositsHeld, netCashBalance, bankReza, bankMohammadi, cashReza, cashMohammadi,
       receivables, pendingDeposits, unconfirmedTotal, unconfirmedCount
     };
   }, [transactions]);
@@ -1490,12 +1492,17 @@ export default function CarsScreen({ initialTab, onTabChange, canDeleteContracts
         <div className="space-y-5">
 
           {/* FINANCIAL STATS SUMMARY CARDS */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7 gap-3">
             {/* Pure Rent Income */}
             <div className="bg-[#0b172a] p-4 rounded-2xl border border-emerald-500/40 shadow-lg relative overflow-hidden">
               <div className="absolute top-0 right-0 w-20 h-20 bg-emerald-500/10 rounded-full blur-xl"></div>
               <p className="text-[11px] font-bold text-emerald-400 mb-1">درآمد خالص اجاره خودرو</p>
               <div className="flex items-center gap-2 text-2xl font-black text-white">{accountingStats.netRentalIncome.toLocaleString()} <OMRIcon size="md" /></div>
+            </div>
+
+            <div className="rounded-2xl border border-teal-500/40 bg-[#0b172a] p-4 shadow-lg">
+              <p className="mb-1 text-[11px] font-bold text-teal-400">دریافتی پرونده‌های دفتر</p>
+              <div className="flex items-center gap-2 text-2xl font-black text-white">{accountingStats.officePayments.toLocaleString()} <OMRIcon size="md" /></div>
             </div>
 
             {/* Deposits Held (Liabilities) */}
@@ -1621,7 +1628,10 @@ export default function CarsScreen({ initialTab, onTabChange, canDeleteContracts
                       t.paymentMethod === paymentFilter
                     )
                     .map(tx => {
-                      const badge = getPaymentBadge(tx.paymentMethod);
+                      const officePayment=tx.id.startsWith('office-');
+                      const badge = officePayment && !tx.paymentMethod
+                        ? {label:'حساب مشخص نشده',bg:'rgba(245,158,11,0.15)',text:'#fbbf24',border:'rgba(245,158,11,0.3)'}
+                        : getPaymentBadge(tx.paymentMethod);
                       const isNegative = tx.type === 'deposit_refund' || tx.type === 'maintenance_expense';
                       const isPending = tx.paymentStatus === 'pending';
 
@@ -1638,7 +1648,7 @@ export default function CarsScreen({ initialTab, onTabChange, canDeleteContracts
                               tx.type === 'other_income' ? 'bg-teal-500/20 text-teal-300' :
                               'bg-amber-500/20 text-amber-300'
                             }`}>
-                              {TX_TYPE_LABELS[tx.type] || tx.type}
+                              {officePayment ? 'دریافتی پرونده دفتر' : TX_TYPE_LABELS[tx.type] || tx.type}
                             </span>
                           </td>
                           <td className={`py-3 px-4 font-extrabold text-sm ${isPending ? 'text-white/50' : isNegative ? 'text-rose-400' : 'text-emerald-400'}`}>
@@ -1676,13 +1686,13 @@ export default function CarsScreen({ initialTab, onTabChange, canDeleteContracts
                                 <span className="text-white/45 text-[9.5px]">
                                   {tx.receivedBy ? `${tx.receivedBy} · ` : ''}{formatDateTime(tx.receivedAt)}
                                 </span>
-                                <button
+                                {!officePayment && <button
                                   onClick={() => handleSetReceived(tx, false)}
                                   disabled={receivingTxId === tx.id}
                                   className="text-white/35 hover:text-rose-300 text-[9.5px] underline disabled:opacity-50"
                                 >
                                   لغو تأیید
-                                </button>
+                                </button>}
                               </div>
                             ) : (
                               <button
@@ -1711,13 +1721,13 @@ export default function CarsScreen({ initialTab, onTabChange, canDeleteContracts
                             )}
                           </td>
                           <td className="py-3 px-4 text-center">
-                            <button
+                            {officePayment ? <span className="text-xs text-white/60">ثبت دفتر</span> : <button
                               onClick={() => handleDeleteTransaction(tx.id)}
                               className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/10 transition-colors"
                               title="حذف"
                             >
                               <Trash2 size={14} />
-                            </button>
+                            </button>}
                           </td>
                         </tr>
                       );

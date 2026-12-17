@@ -120,6 +120,18 @@ export async function GET() {
     if (!seesFullRequests) {
       return NextResponse.json(requests.map(r => ({ name: r.name, phone: r.phone })));
     }
+    if (auth.user.allowedScreens.some(s=>s==='requests' || s==='customers')) {
+      const {caseFiles}=await import('@/lib/case-files');
+      let files:Awaited<ReturnType<typeof caseFiles>>;
+      try {files=await caseFiles();}
+      catch {
+        // The detail dialog can retry independently. Keep the request list available.
+        console.error('Case attachment list unavailable');
+        return NextResponse.json(requests,{headers:{'Cache-Control':'private, no-store'}});
+      }
+      return NextResponse.json(requests.map(r=>({...r,caseFiles:files.get(r.id)||[]})),
+        {headers:{'Cache-Control':'private, no-store'}});
+    }
     return NextResponse.json(requests);
   } catch (error) {
     console.error('Error getting requests:', error);

@@ -19,6 +19,7 @@ interface RequestFile {
 }
 
 interface ServiceRequest {
+  caseFiles?: {name:string; url:string; origin:string; date:string; image:boolean}[];
   id: string;
   name: string;
   phone: string;
@@ -113,7 +114,7 @@ export default function CustomersScreen({ onBlacklistChange, requests: records, 
 
       let totalFiles = 0;
       for (const r of sorted) {
-        if (r.files && r.files.length > 0) totalFiles += r.files.length;
+        totalFiles += (r.files?.length||0)+(r.caseFiles?.length||0);
       }
 
       let badge = { label: '🆕 جدید', bg: 'rgba(59,130,246,0.15)', text: '#60a5fa', border: 'rgba(59,130,246,0.3)' };
@@ -189,9 +190,9 @@ export default function CustomersScreen({ onBlacklistChange, requests: records, 
               </p>
             )}
 
-            {req.files && req.files.length > 0 && (
+            {(req.files?.length||0)+(req.caseFiles?.length||0)>0 && (
               <div className="flex flex-wrap gap-1 pt-1">
-                {req.files.map((f, fIdx) => (
+                {[...(req.files||[]),...(req.caseFiles||[])].map((f, fIdx) => (
                   <div
                     key={fIdx}
                     className="flex items-center gap-1.5 bg-gold/10 px-2 py-1 rounded-lg text-[11px] text-gold font-bold border border-gold/25 max-w-full"

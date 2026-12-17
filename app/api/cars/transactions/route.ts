@@ -124,6 +124,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: 'شناسه تراکنش الزامی است' }, { status: 400 });
     }
 
+    if (body.id.startsWith('office-')) return NextResponse.json({error:'تراکنش متصل به پرونده قفل است'},{status:409});
     if (body.action === 'pay') {
       const result = await recordPayment(body.id, {
         amount: Number(body.amount),
@@ -162,6 +163,7 @@ export async function DELETE(request: Request) {
     if (!id) {
       return NextResponse.json({ error: 'شناسه تراکنش الزامی است' }, { status: 400 });
     }
+    if (id.startsWith('office-')) return NextResponse.json({error:'تراکنش متصل به پرونده قفل است'},{status:409});
     if (auth.user?.role !== 'superadmin' && (await transactionNeedsManagerToDelete(id))) {
       return NextResponse.json({ error: 'حذف بدهی مشتری یا مبلغ دریافت‌شده فقط برای مدیر کل مجاز است' }, { status: 403 });
     }

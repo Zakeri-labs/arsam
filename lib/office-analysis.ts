@@ -230,7 +230,7 @@ export async function analyzeNext(until: number) {
       ...result,
       steps: plan,
       proposal,
-      review: review || (result.action === 'ignore' && (proposal || doc?.kind === 'receipt')) ? 'manual' : null,
+      review: review || (result.action === 'ignore' && (proposal || (!m.from_me && ['image','document'].includes(m.kind)))) ? 'manual' : null,
     });
     return true;
   } catch (err) {
