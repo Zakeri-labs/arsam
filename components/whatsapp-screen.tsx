@@ -242,7 +242,7 @@ async function fetchBatch(params: URLSearchParams, signal: AbortSignal) {
 type ThreadState = { items: Message[]; first: number; more: boolean };
 type Mode = 'initial' | 'older' | 'refresh';
 
-function Thread({ chat, onRead, readAt, caseId }: { caseId?: string; chat: Pick<Conversation, 'chatKey'>; readAt?: string; onRead: (stamp: string) => void }) {
+function Thread({ chat, onRead, readAt, caseId, openCase }: { openCase?: (id: string) => void; caseId?: string; chat: Pick<Conversation, 'chatKey'>; readAt?: string; onRead: (stamp: string) => void }) {
   const [filter,setFilter]=useState('all');
   const [priority,setPriority]=useState('all');
   const [onlyCase,setOnlyCase]=useState(false);
@@ -419,6 +419,11 @@ function Thread({ chat, onRead, readAt, caseId }: { caseId?: string; chat: Pick<
             )}
             <div className={`flex ${m.fromMe ? 'justify-start' : 'justify-end'}`}>
               <div className={`max-w-[85%] rounded-2xl px-3 py-2 text-white ${m.fromMe ? 'bg-emerald-500/15' : 'bg-white/[0.06]'}`}>
+                {openCase && m.office?.id && <button type="button"
+                  className="mb-1 max-w-full truncate rounded-lg bg-emerald-400/10 px-2 py-1 text-xs font-bold text-emerald-200"
+                  onClick={() => openCase(m.office!.id!)}>
+                  مشاهده پرونده · {m.office.title}
+                </button>}
                 <MessageBody m={m} result={archives.get(m.id)} transcribe={transcribe} />
                 {m.office&&<OfficeMessage id={m.id} info={m.office} cases={cases} reload={()=>{request.current?.abort();request.current=null;setThread(null);void load('initial')}}/>}
                 <p className="mt-1 text-[9.5px] text-white/50">{m.fromMe ? 'دفتر · ' : ''}{time(m.sentAt)}</p>
@@ -453,7 +458,9 @@ export function CustomerThread({ chatKey, count, caseId }: { caseId?: string; ch
   </div>;
 }
 
-export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlacklistChange, requests, onCase, onNew, retryCases }: {
+export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlacklistChange, requests, onCase, onNew, retryCases, initialChat, refreshCases }: {
+  initialChat?: Contact;
+  refreshCases: () => void;
   retryCases?: () => void;
   requests: T[] | null;
   onCase: (request: T) => void;
@@ -463,7 +470,18 @@ export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlackl
 }) {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
-  const [open, setOpen] = useState<Conversation | null>(null);
+  const [open, setOpen] = useState<Conversation | null>(() => {
+    if (!initialChat) return null;
+    const chatKey = phoneKey(initialChat.phone);
+    return chatKey ? { ...initialChat, chatKey, lastAt: '', lastBody: null, lastKind: '', lastFromMe: false, count: 0 } : null;
+  });
+  const [pendingCase, setPendingCase] = useState('');
+  useEffect(() => {
+    if (!pendingCase || !open || !requests) return;
+    const found = requests.find(r => r.id === pendingCase && phoneKey(r.phone) === open.chatKey);
+    if (found) { setPendingCase(''); onCase(found); }
+  }, [requests, pendingCase, open, onCase]);
+  useEffect(() => { setPendingCase(''); }, [open?.chatKey]);
   const [chats, setChats] = useState<Conversation[]>([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState<string | null>(null);
@@ -626,7 +644,9 @@ export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlackl
          {retryCases ? <button type="button" onClick={retryCases} className="text-gold">دریافت دوباره پرونده‌ها</button> :
           <span className="text-white/70">{!requests ? 'در حال دریافت پرونده‌ها…' : customer.requests.length ? 'پرونده‌های ثبت‌شده · ' + customer.requests.length + ' درخواست' : 'بدون درخواست قبلی'}</span>}
         <button type="button" disabled={!requests} className="mr-auto rounded-lg bg-gold px-3 py-2 font-bold text-[#07111f]" onClick={() => onNew(customer)}>ثبت درخواست</button>
-        {!!customer.requests.length && <select aria-label="باز کردن پرونده" value="" className="max-w-full min-w-0 rounded-lg bg-[#162944] p-2 text-white"
+        {customer.requests.length === 1 && <button type="button" onClick={() => onCase(customer.requests[0])}
+          className="rounded-lg border border-emerald-400/30 px-3 py-2 font-bold text-emerald-200">مشاهده پرونده</button>}
+        {customer.requests.length > 1 && <select aria-label="باز کردن پرونده" value="" className="max-w-full min-w-0 rounded-lg bg-[#162944] p-2 text-white"
           onChange={e => {
             const selected = customer.requests.find(r => r.id === e.target.value);
             if (selected) onCase(selected);
@@ -637,7 +657,12 @@ export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlackl
           </option>)}
         </select>}
       </div>}
-      <Thread key={open.chatKey} chat={open} onRead={onRead} readAt={read[open.chatKey]} />
+      {pendingCase && <button className="py-1 text-xs text-amber-200" onClick={refreshCases}>پرونده در فهرست فعلی نیست · به‌روزرسانی</button>}
+      <Thread openCase={id => {
+        const found = customer?.requests.find(r => r.id === id);
+        if (found) onCase(found);
+        else { setPendingCase(id); refreshCases(); }
+      }} key={open.chatKey} chat={open} onRead={onRead} readAt={read[open.chatKey]} />
     </div>
   );
 

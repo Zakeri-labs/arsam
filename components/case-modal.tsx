@@ -59,10 +59,14 @@ function formatDate(dateStr: string) {
 
 export default function CaseModal({
   request,
+  inChat,
+  onChat,
   onClose,
   onUpdateSuccess,
 }: {
   request: ServiceRequest;
+  inChat?: boolean;
+  onChat?: () => void;
   onClose: () => void;
   onUpdateSuccess: (updatedRequest: ServiceRequest) => void;
 }) {
@@ -202,7 +206,17 @@ export default function CaseModal({
           </div>
         )}
 
-        <CustomerThread chatKey={phoneKey(request.phone)} />
+        {onChat && phoneKey(request.phone) && (
+          <button type="button" onClick={() => {
+            const edited = description !== (request.description || '') || source !== (request.source || 'web')
+              || queueStatus !== (request.queueStatus || 'waiting') || files !== request.files && (files.length > 0 || !!request.files?.length);
+            if (!edited || window.confirm('تغییرات ذخیره نشده‌اند. بدون ذخیره به چت برگردید؟')) onChat();
+          }} disabled={saving || uploading}
+            className="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-4 py-2 text-sm font-bold text-emerald-200">
+            {inChat ? 'بازگشت به چت مشتری' : 'رفتن به چت مشتری'}
+          </button>
+        )}
+        {!inChat && <CustomerThread chatKey={phoneKey(request.phone)} caseId={request.id} />}
         {/* Source & Status Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Source Selector */}

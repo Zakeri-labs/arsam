@@ -153,6 +153,7 @@ export default function AdminPage() {
   }, []);
 
   const changeActiveScreen = (screen: 'services' | 'requests' | 'qms' | 'customers' | 'cars' | 'reports' | 'access' | 'settings' | 'whatsapp') => {
+    setChatTarget(undefined);
     setActiveScreen(screen);
     setIsMobileMenuOpen(false);
     window.scrollTo({ top: 0 });
@@ -184,6 +185,13 @@ export default function AdminPage() {
   const [selectedCaseRequest, setSelectedCaseRequest] = useState<ServiceRequest | null>(null);
   const [isNewRequestModalOpen, setIsNewRequestModalOpen] = useState(false);
 
+  const [chatTarget, setChatTarget] = useState<Contact>();
+  const openCustomerChat = ({ name, phone }: Contact) => {
+    setSelectedCaseRequest(null);
+    if (activeScreen === 'whatsapp') return;
+    changeActiveScreen('whatsapp');
+    setChatTarget({ name, phone });
+  };
   const [contact, setContact] = useState<Contact>();
   const startWhatsAppCase = ({ name, phone }: Contact) => {
     setContact({ name, phone });
@@ -1236,9 +1244,9 @@ export default function AdminPage() {
             <span className="rounded-full border border-current px-2 text-xs tabular-nums">{filteredRequests.length}</span>
           </Tabs.Trigger>
         </Tabs.List>
-        <Tabs.Content value="invoices"><OfficeBoard invoices refreshRequests={fetchRequests}/></Tabs.Content>
+        <Tabs.Content value="invoices"><OfficeBoard onChat={openCustomerChat} invoices refreshRequests={fetchRequests}/></Tabs.Content>
         <Tabs.Content value="priority">
-          <OfficeBoard refreshRequests={fetchRequests} />
+          <OfficeBoard onChat={openCustomerChat} refreshRequests={fetchRequests} />
         </Tabs.Content>
         <Tabs.Content value="requests" className="space-y-4">
         {/* Header, Source Filters & Search */}
@@ -1406,6 +1414,8 @@ export default function AdminPage() {
                   {/* Footer Actions */}
                   <div className="flex items-center justify-between gap-1.5 px-4 py-2 border-t border-white/10 bg-[#07111f]/60">
                     <div className="flex items-center gap-1.5">
+                      <button type="button" onClick={() => openCustomerChat(req)}
+                        className="rounded-lg bg-emerald-500/15 px-2 py-1.5 text-[11px] text-emerald-300">چت</button>
                       <a
                         href={whatsappUrl}
                         target="_blank"
@@ -2063,6 +2073,8 @@ export default function AdminPage() {
         {selectedCaseRequest && (
           <CaseModal
             request={selectedCaseRequest}
+            inChat={activeScreen === 'whatsapp'}
+            onChat={() => openCustomerChat(selectedCaseRequest)}
             onClose={() => setSelectedCaseRequest(null)}
             onUpdateSuccess={handleCaseUpdateSuccess}
           />
@@ -2168,7 +2180,7 @@ export default function AdminPage() {
               ) : activeScreen === 'customers' ? (
                 <CustomersScreen requests={requests} onCase={setSelectedCaseRequest} onNew={startWhatsAppCase} onBlacklistChange={fetchRequests} />
               ) : activeScreen === 'whatsapp' ? (
-                currentUser && <WhatsAppScreen retryCases={requestsError ? fetchRequests : undefined} requests={requestsError ? null : requests} onCase={setSelectedCaseRequest} onNew={startWhatsAppCase} key={currentUser.email} reader={currentUser.email} onBlacklistChange={fetchRequests} />
+                currentUser && <WhatsAppScreen initialChat={chatTarget} refreshCases={fetchRequests} retryCases={requestsError ? fetchRequests : undefined} requests={requestsError ? null : requests} onCase={setSelectedCaseRequest} onNew={startWhatsAppCase} key={currentUser.email} reader={currentUser.email} onBlacklistChange={fetchRequests} />
               ) : activeScreen === 'access' && currentUser?.role === 'superadmin' ? (
                 <AccessScreen />
               ) : activeScreen === 'settings' && currentUser?.role === 'superadmin' ? (
