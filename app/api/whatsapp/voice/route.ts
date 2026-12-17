@@ -4,7 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { requireAdmin } from '@/lib/auth-check';
 import { drainWhatsAppMedia } from '@/lib/whatsapp-media';
 import { activeStarts } from '@/lib/processing-settings';
-import { drainVoices } from '@/lib/voice-transcription';
+import { drainVoices, transcribeArchive } from '@/lib/voice-transcription';
 
 export const maxDuration = 60;
 const empty = (status: number) => new Response(null, { status });
@@ -43,4 +43,15 @@ export async function PUT(request: Request) {
   if (!data) return empty(409);
   after(async () => { await drainVoices(Date.now() + 50_000); });
   return empty(204);
+}
+
+// Only a deliberate click can submit an archived recording.
+export async function POST(request: Request) {
+  const denied = await requireAdmin(['requests', 'customers']);
+  if (denied) return denied;
+  if (!request.headers.get('content-type')?.startsWith('application/json')) return empty(415);
+  const body = await request.json().catch(() => null);
+  if (typeof body?.id !== 'string' || !body.id || body.id.length > 200 ||
+      !['auto', 'fa', 'ar', 'en'].includes(body.language)) return empty(400);
+  return transcribeArchive(body.id, body.language);
 }
