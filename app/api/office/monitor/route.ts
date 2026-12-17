@@ -1,7 +1,7 @@
 import { requireSuperadmin } from '@/lib/auth-check';
 import { supabase } from '@/lib/supabase';
 import { officeConfig } from '@/lib/office-analysis';
-import { notifyManager, templateStatus } from '@/lib/office-data';
+import { activateAlerts, notifyManager, templateStatus } from '@/lib/office-data';
 import { z } from 'zod';
 
 export async function GET() {
@@ -72,6 +72,13 @@ export async function POST(req: Request) {
   if (revision !== item.revision || !options.manager || !options.template)
     return new Response(null, { status: 409 });
   try {
+    if (options.pendingAlerts && !options.alerts) {
+      const sent=await activateAlerts(options,revision,true);
+      return new Response(null,{status:sent ? 202 : 409});
+    }
+    if (await templateStatus(options) !== 'approved') return new Response(null, {status:422});
+    const current = await officeConfig();
+    if (current.revision !== revision) return new Response(null, {status:409});
     const sent = await notifyManager(
       options,
       'test',

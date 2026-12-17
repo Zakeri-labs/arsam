@@ -30,7 +30,7 @@ type Dashboard = {
   visitsPerHour: number;
   callsPerHour: number;
   rows: CaseRow[];
-  review?: {id:string;chat_key:string;chat_phone:string;contact_name:string;sent_at:string;kind:string;from_me:boolean}[] | null;
+  review?: {id:string;linked:boolean;chat_key:string;chat_phone:string;contact_name:string;sent_at:string;kind:string;from_me:boolean}[] | null;
   metrics: Metrics;
   capacity: number;
   idleHours: number;
@@ -544,7 +544,7 @@ export default function OfficeBoard({
         {data.review.map(m=><div key={m.id} className="mt-2 border-t border-white/10">
           <div className="flex flex-wrap items-center gap-3">
             <button className="py-3 text-right" aria-expanded={reviewId===m.id} onClick={()=>setReviewId(reviewId===m.id?'':m.id)}>
-              {m.contact_name || m.chat_phone || m.chat_key} · {m.from_me?'دفتر':'مشتری'} · {new Date(m.sent_at).toLocaleString('fa-IR',{timeZone:'Asia/Muscat'})} · {reviewId===m.id?'بستن':'بررسی پیام'}
+              {m.contact_name || m.chat_phone || m.chat_key} · {m.from_me?'دفتر':'مشتری'} · {new Date(m.sent_at).toLocaleString('fa-IR',{timeZone:'Asia/Muscat'})} · {m.linked?'بررسی زمان اتصال':'بدون پرونده'} · {reviewId===m.id?'بستن':'بررسی پیام'}
             </button>
             <button className="text-emerald-200" onClick={()=>onChat({name:m.contact_name||'',phone:m.chat_phone||m.chat_key})}>گفتگوی کامل</button>
           </div>

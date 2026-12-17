@@ -80,7 +80,7 @@ export async function summarizeNext() {
     .select('id,chat_key').eq('kind','voice')
     .gte('sent_at',new Date(Math.max(Date.parse(voice),Date.parse(since))).toISOString())
     .is('voice_summary',null).is('voice_summary_started',null)
-    .like('voice_text','_'.repeat(200)+'%').order('sent_at',{ascending:false}).limit(50);
+    .eq('summary_queued',true).order('sent_at',{ascending:false}).limit(50);
   if (error) throw error;
   const message = data.find(m=>!blocked.has(m.chat_key));
   if (message) await summarizeVoice(message.id,false);

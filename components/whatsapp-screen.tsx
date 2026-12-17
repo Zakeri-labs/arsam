@@ -436,7 +436,7 @@ function Thread({ onLatest, focus, chat, onRead, readAt, caseId, openCase }: { o
                   مشاهده پرونده · {m.office.title}
                 </button>}
                 <MessageBody m={m} result={archives.get(m.id)} transcribe={transcribe} />
-                {m.office&&<OfficeMessage id={m.id} info={m.office} cases={cases} reload={()=>{request.current?.abort();request.current=null;setThread(null);void load('initial')}}/>}
+                {m.office&&<OfficeMessage receipt={m.documentResult?.kind==='receipt'} id={m.id} info={m.office} cases={cases} reload={()=>{request.current?.abort();request.current=null;setThread(null);void load('initial')}}/>}
                 <p className="mt-1 text-[9.5px] text-white/50">{m.fromMe ? 'دفتر · ' : ''}{time(m.sentAt)}</p>
               </div>
             </div>

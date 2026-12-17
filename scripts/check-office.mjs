@@ -310,6 +310,18 @@ assert.equal(board.tasks[0].balance, 1500000);
   state=failed;
   await api.activateAlerts(options,7);
   assert.equal(sent,2);
+  const attempts=new Map([['activation-7',failed],['activation-7-v2',{...failed,error_code:'WA 100 · template'}]]);
+  table.maybeSingle=async()=>({data:attempts.get(lookup)});
+  table.insert=async value=>{attempts.set(value.slot,{status:'sending'});return {};};
+  table.update=value=>{if(value.office_options)saved=value;else attempts.set(lookup,value);return table;};
+  saved=undefined;
+  assert.equal(await api.activateAlerts(options,7,true),true);
+  await api.activateAlerts(options,7,true);
+  assert.equal(sent,3);
+  assert.equal(saved,undefined);
+  attempts.get('activation-7-v2-manual').status='read';
+  await api.activateAlerts(options,7);
+  assert.equal(saved.office_options.alerts,true);
   console.log('Approval, revision, duplicate and delivery checks passed without sending');
 }
 const read = (name) =>
@@ -391,6 +403,19 @@ try {
   assert.equal(inbox['91234567'].worth,'high');
   assert.equal((await db.query('select count(*)::int n from office_links')).rows[0].n, 2);
   assert.equal((await db.query('select office_metrics() as stats')).rows[0].stats.waiting.length, 1);
+  const reviewSQL=readFileSync(new URL('../supabase_migration_office_review_resolution.sql',import.meta.url),'utf8');
+  await db.exec("update requests set created_at=now()+interval '3 minutes'");
+  await db.exec(reviewSQL);
+  await db.exec("update whatsapp_messages set kind='voice',voice_text=repeat('a',200) where id in ('old','new')");
+  assert.deepEqual((await db.query("select id from whatsapp_messages where summary_queued")).rows,[{id:'new'}]);
+  await db.exec("update whatsapp_messages set kind='text',voice_text=null where id in ('old','new')");
+  const resolve=async (id,expected)=>(await db.query("select office_resolve_review($1,$2,'admin') ok",[id,expected])).rows[0].ok;
+  assert.equal(await resolve('next',null),false);
+  assert.equal(await resolve('next',rid),true);
+  await db.exec(reviewSQL);
+  assert.equal(await resolve('next',rid),false);
+  assert.equal((await db.query("select insight->>'action' a from office_links where message_id='next'")).rows[0].a,'continue');
+  await db.exec("update requests set created_at=(select sent_at from whatsapp_messages where id='new')");
   const pay = () =>
     db.query(
       "insert into office_ledger(request_id,kind,baisa,reference,actor) values ($1,'payment',200000,'REF1','manager')",
@@ -511,3 +536,5 @@ assert.equal(verifiedCharge('دویست ریال ایران', '200'), null);
 assert.equal(receiptAmount('۲٬۰۰۰٫۵۰۰','ریال عمانی'), '2000.5');
 assert.equal(receiptAmount('100','ریال'), null);
 assert.equal(receiptAmount('2,00','OMR'), null);
+assert.equal(verifiedCharge('مبلغ ۲٬۰۰۰ ریال عمان', '2000'), '2000');
+assert.equal(verifiedCharge('مبلغ ۲٬۰۰۰ ریال عمان', '2'), null);

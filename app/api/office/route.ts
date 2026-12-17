@@ -73,12 +73,12 @@ export async function GET(req: Request) {
   const { rows, metrics, options } = await officeData();
   const blocked = await getBlacklistKeys({ strict: true });
   const pending = await supabase.from('office_links')
-    .select('message_id,whatsapp_messages!inner(chat_key,chat_phone,contact_name,sent_at,kind,from_me)')
-    .is('request_id',null).is('assigned_at',null).not('insight->>review','is',null)
+    .select('message_id,request_id,whatsapp_messages!inner(chat_key,chat_phone,contact_name,sent_at,kind,from_me)')
+    .is('assigned_at',null).not('insight->>review','is',null)
     .order('message_id').limit(100);
   const review = pending.data?.flatMap(link=>{
     const m = Array.isArray(link.whatsapp_messages) ? link.whatsapp_messages[0] : link.whatsapp_messages;
-    return !m || blocked.has(m.chat_key) ? [] : [{id:link.message_id,...m}];
+    return !m || blocked.has(m.chat_key) ? [] : [{id:link.message_id,linked:!!link.request_id,...m}];
   }).sort((a,b)=>Date.parse(b.sent_at)-Date.parse(a.sent_at)) ?? null;
   const calls = await supabase
     .from('office_calls')
@@ -108,6 +108,13 @@ export async function POST(req: Request) {
   const actor = auth.user.email;
   const body = await req.json().catch(() => null);
   if (typeof body?.id !== 'string') return status(400);
+  if (body.action === 'resolveReview') {
+    if (body.expected !== null && typeof body.expected !== 'string') return status(400);
+    const {data,error} = await supabase.rpc('office_resolve_review', {
+      mid:body.id, expected:body.expected, staff:actor,
+    });
+    return status(error ? 503 : data ? 204 : 409);
+  }
   if (body.action === 'assign') {
     if (
       !(body.target === null || typeof body.target === 'string') ||

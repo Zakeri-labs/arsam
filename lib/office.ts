@@ -110,7 +110,7 @@ export function verifiedCharge(transcript: string, suggested: string | null) {
   if (!suggested || !toBaisa(suggested) || /منفی|[-−]\s*[0-9۰-۹٠-٩]|تومان|دلار|درهم|ریال (ایران|قطر|سعود|یمن)|USD|IRR|AED|QAR|SAR/i.test(transcript.replace(/ي/g,'ی'))) return null;
   const expected=toBaisa(suggested);
   const values: string[] = transcript.match(/[0-9۰-۹٠-٩]+(?:[.,٫٬][0-9۰-۹٠-٩]+)*/g) || [];
-  const matched = values.some(value => toBaisa(value) === expected) ||
+  const matched = values.some(value => receiptAmount(value,'OMR') === String(expected / 1000)) ||
     rialWords(transcript).some(value => value * 1000 === expected);
   return matched ? String(expected / 1000) : null;
 }

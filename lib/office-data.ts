@@ -58,7 +58,14 @@ export async function templateStatus(options: Options) {
     const status = String(match.status).toLowerCase();
     if (status !== 'approved') return ['pending','rejected','paused','disabled'].includes(status) ? status : 'unknown';
     const content = match.components?.find((c: {type: string}) => c.type.toUpperCase() === 'BODY');
-    return content?.text?.includes('{{1}}') && !content.text.includes('{{2}}') ? 'approved' : 'parameters';
+    const variables = String(content?.text || '').match(/{{[^{}]+}}/g) || [];
+    if (variables.length!==1 || variables[0]!=='{{1}}') return 'parameters';
+    for (const part of match.components) {
+      if (part===content) continue;
+      if (part.type?.toUpperCase()==='HEADER' && part.format?.toUpperCase()!=='TEXT') return 'parameters';
+      if (String(part.text || '').includes('{{') || part.buttons?.some((b:{url?:string})=>b.url?.includes('{{'))) return 'parameters';
+    }
+    return 'approved';
   } catch {
     return 'network';
   }
@@ -144,7 +151,7 @@ export async function notifyManager(
   return true;
 }
 
-export async function activateAlerts(options: Options, revision: number) {
+export async function activateAlerts(options: Options, revision: number, manual=false) {
   if (!options.pendingAlerts || options.alerts || !options.manager || !options.template) return;
   const lookup = async (key:string) => {
     const {data,error} = await supabase.from('office_notices')
@@ -159,12 +166,18 @@ export async function activateAlerts(options: Options, revision: number) {
     slot += '-v2';
     data = await lookup(slot);
   }
+  // A successful test requested in Settings must also unlock the same revision.
+  // Never resend an accepted test, even if a delivery webhook is delayed.
+  if (data?.status==='failed' && data.error_code!=='network') {
+    slot += '-manual';
+    data = await lookup(slot);
+    if (!data && !manual) return;
+  }
   if (!data) {
     if (await templateStatus(options) !== 'approved') return;
     const current = await officeConfig();
     if (current.revision !== revision || !current.options.pendingAlerts) return;
-    await notifyManager(options, 'test', 'پیام آزمایشی دفتر ابوآرسام برای بررسی تحویل هشدارهای مدیر.', undefined, undefined, slot);
-    return;
+    return notifyManager(options, 'test', 'پیام آزمایشی دفتر ابوآرسام برای بررسی تحویل هشدارهای مدیر.', undefined, undefined, slot);
   }
   if (!['delivered', 'read'].includes(data.status)) return;
   const saved = await supabase.from('whatsapp_sync').update({
