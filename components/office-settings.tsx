@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { ReplySettings } from './case-replies';
 import OfficePush from './office-push';
 import OfficeMonitor from './office-monitor';
 import { toast } from 'sonner';
@@ -259,6 +260,7 @@ export default function OfficeSettings() {
       </button>
       <PhoneConnection />
       <OfficePush />
+      <ReplySettings />
       <OfficeMonitor config={config} dirty={dirty} />
     </fieldset>
   );

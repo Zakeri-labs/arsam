@@ -1,5 +1,6 @@
 'use client';
 
+import { CaseStage } from './case-replies';
 import { ReviewMessage } from './whatsapp-screen';
 import { useState, useEffect, useCallback } from 'react';
 import { Phone, ChevronDown, RotateCw, Plus, X, Clock } from 'lucide-react';
@@ -139,6 +140,7 @@ function Details({ task, refresh, invoices }: { invoices: boolean; task: Task; r
           submit={submit}
         />
       )}
+      {!invoices && row.reply_stage && <CaseStage key={row.id+row.reply_stage} id={row.id} stage={row.reply_stage} refresh={refresh} />}
       <details open={!invoices}>
         <summary className="cursor-pointer text-gold">گردش کار و پیگیری</summary>
         <Plan steps={steps} />
