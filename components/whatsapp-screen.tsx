@@ -248,7 +248,7 @@ async function fetchBatch(params: URLSearchParams, signal: AbortSignal) {
 type ThreadState = { items: Message[]; first: number; more: boolean };
 type Mode = 'initial' | 'older' | 'refresh';
 
-function Thread({ focus, chat, onRead, readAt, caseId, openCase }: { focus?:string; openCase?: (id: string) => void; caseId?: string; chat: Pick<Conversation, 'chatKey'>; readAt?: string; onRead: (stamp: string) => void }) {
+function Thread({ onLatest, focus, chat, onRead, readAt, caseId, openCase }: { onLatest?:(last?:Message)=>void; focus?:string; openCase?: (id: string) => void; caseId?: string; chat: Pick<Conversation, 'chatKey'>; readAt?: string; onRead: (stamp: string) => void }) {
   const [filter,setFilter]=useState('all');
   const [priority,setPriority]=useState('all');
   const [onlyCase,setOnlyCase]=useState(false);
@@ -362,6 +362,9 @@ function Thread({ focus, chat, onRead, readAt, caseId, openCase }: { focus?:stri
   }, [thread, failure, load]);
 
   const last = thread?.items.at(-1);
+  useEffect(() => {
+    if (thread) onLatest?.(last);
+  }, [thread, last, onLatest]);
   useEffect(() => {
     if (filtered || !atBottom || !visible || !last || last.fromMe) return;
     const timer = setTimeout(() => onRead(last.sentAt), 350);
@@ -511,7 +514,21 @@ export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlackl
     try { localStorage.setItem(storageKey, JSON.stringify(read)); }
     catch { /* private browsing: keep marks for this session */ }
   }, [storageKey, read]);
+  // A case can open a chat far beyond the current page. Use its loaded thread
+  // for the selected row without changing the server's paging offsets.
+  const [linked, setLinked] = useState<Conversation | null>(null);
+  const linkedKey = initialChat && phoneKey(initialChat.phone);
+  const [selection,setSelection] = useState(open?.chatKey);
   const activeKey = open?.chatKey;
+  const rememberLatest = useCallback((last?:Message) => {
+    if (!initialChat || !linkedKey) return;
+    setLinked(last ? {
+      ...initialChat, chatKey:linkedKey, lastAt:last.sentAt, lastBody:last.body,
+      lastKind:last.kind, lastFromMe:last.fromMe, count:1,
+    } : null);
+  },[initialChat,linkedKey]);
+  const pinned = !search && linkedKey && (chats.find(c=>c.chatKey===linkedKey) || linked);
+  const visibleChats = pinned ? [pinned,...chats.filter(c=>c.chatKey!==pinned.chatKey)] : chats;
   const onRead = useCallback((stamp: string) => {
     if (activeKey) setRead(prev => prev[activeKey] === stamp ? prev : { ...prev, [activeKey]: stamp });
   }, [activeKey]);
@@ -595,13 +612,13 @@ export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlackl
         <p className="pt-2">{failed}</p>
         <Retry onClick={() => load(failedMode.current)} />
       </div>}
-      {!chats.length ? (loading ? <Spinner /> : !failed &&
+      {!visibleChats.length ? (loading ? <Spinner /> : !failed &&
         <p className="px-4 py-10 text-center text-xs text-white/50">{search ? 'نتیجه‌ای پیدا نشد' : 'هنوز پیامی از واتس‌اپ نرسیده است.'}</p>
       ) : (
         <Virtuoso
           className="min-h-0 flex-1"
           aria-label="فهرست گفتگوها"
-          data={chats}
+          data={visibleChats}
           fixedItemHeight={86}
           increaseViewportBy={270}
           endReached={() => { if (!failed && next.current) void load('more'); }}
@@ -611,9 +628,9 @@ export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlackl
             return (
               <button
                 type="button"
-                onClick={() => setOpen(c)}
-                aria-pressed={activeKey === c.chatKey}
-                className={`flex h-[86px] w-full items-center gap-3 border-b border-white/5 px-3 text-right hover:bg-white/5 ${activeKey === c.chatKey ? 'bg-gold/10' : ''}`}
+                onClick={() => {setSelection(c.chatKey); setOpen(c);}}
+                aria-pressed={selection === c.chatKey}
+                className={`flex h-[86px] w-full items-center gap-3 border-b border-white/5 px-3 text-right hover:bg-white/5 ${selection === c.chatKey ? 'bg-gold/15 shadow-[inset_-4px_0_0_#d4af37]' : ''}`}
               >
                 <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-gold/30 bg-gold/10 text-sm font-black text-gold">
                   {(c.name || '#').charAt(0)}
@@ -651,7 +668,7 @@ export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlackl
           <bdo dir="ltr" className="block text-right font-mono text-[11px] text-white/50" style={{ unicodeBidi: 'bidi-override', direction: 'ltr' }}>{open.phone}</bdo>
         </div>
         <a href={`tel:${open.phone.replace(/[^0-9+]/g, '')}`} title="تماس" aria-label="تماس" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/10 text-white/70 hover:bg-white/5"><Phone size={14} /></a>
-        <BlacklistButton className="min-h-11 rounded-xl px-3 text-[11px]" phone={open.phone} name={open.name || undefined} onDone={() => { setOpen(null); loadChats(); onBlacklistChange?.(); }} />
+        <BlacklistButton className="min-h-11 rounded-xl px-3 text-[11px]" phone={open.phone} name={open.name || undefined} onDone={() => { setOpen(null); setSelection(undefined); setLinked(null); loadChats(); onBlacklistChange?.(); }} />
       </div>
       {customer && <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-3 py-2 text-xs">
          {retryCases ? <button type="button" onClick={retryCases} className="text-gold">دریافت دوباره پرونده‌ها</button> :
@@ -671,7 +688,7 @@ export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlackl
         </select>}
       </div>}
       {pendingCase && <button className="py-1 text-xs text-amber-200" onClick={refreshCases}>پرونده در فهرست فعلی نیست · به‌روزرسانی</button>}
-      <Thread openCase={id => {
+      <Thread onLatest={open.chatKey===linkedKey ? rememberLatest : undefined} openCase={id => {
         const found = customer?.requests.find(r => r.id === id);
         if (found) onCase(found);
         else { setPendingCase(id); refreshCases(); }
