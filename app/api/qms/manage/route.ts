@@ -20,7 +20,7 @@ export async function GET(request: Request) {
 
     // --- Mode: fetch QMS queue ---
     let allRequests = await getRequests();
-    let qmsRequests = allRequests.filter(r => r.source === 'qms');
+    let qmsRequests = allRequests.filter(r => r.source === 'qms' && r.queueNumber != null);
 
     // Optional filter by queue name (if not 'all')
     if (queueNameFilter && queueNameFilter !== 'all') {

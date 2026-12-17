@@ -44,8 +44,8 @@ export async function getRequests(): Promise<ServiceRequest[]> {
     createdAt: row.created_at,
     queueNumber: row.queue_number ?? null,
     source: row.source || 'web',
-    queueName: row.queue_name || (row.source === 'qms' ? 'جناب اماره' : undefined),
-    queueStatus: row.queue_status || (row.source === 'qms' ? 'waiting' : undefined),
+    queueName: row.queue_name || (row.source === 'qms' && row.queue_number != null ? 'جناب اماره' : undefined),
+    queueStatus: row.queue_status || (row.source === 'qms' && row.queue_number != null ? 'waiting' : undefined),
     calledAt: row.called_at ?? null,
     servedAt: row.served_at ?? null,
   }));

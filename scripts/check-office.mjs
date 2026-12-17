@@ -16,7 +16,7 @@ function lib(name) {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
   new Function('exports', 'require', code)(result, (k) =>
-    k === './phone-key' ? lib('phone-key') : require(k),
+    k === './phone-key' ? lib('phone-key') : k === './supabase' ? {} : require(k),
   );
   return result;
 }
@@ -38,6 +38,139 @@ const row = {
     { kind: 'payment', baisa: 300000 },
   ],
 };
+const { price } = lib('office-usage');
+assert.equal(price('voice', { seconds: 60 }).usd, 0.0045);
+assert.equal(
+  price('analysis', {
+    input_tokens: 1000000,
+    output_tokens: 1000000,
+    input_tokens_details: { cached_tokens: 1000000 },
+  }).usd,
+  1.7,
+);
+assert.equal(price('document').usd, null);
+const { workload } = lib('office');
+const date = new Date(now).toISOString();
+const mixed = workload(
+  [],
+  ['phone', 'qms', 'whatsapp', 'web'].map((source) => ({ ...row, created_at: date, source })),
+  { callsPerHour: 6, visitsPerHour: 3, capacity: 15 },
+  now,
+);
+assert.equal(mixed.length, 1);
+assert.equal(mixed[0].calls, 1);
+assert.equal(mixed[0].visits, 1);
+assert.equal(mixed[0].messages, 0);
+// Exercise manual source attribution and authenticated inbound calls without accessing a live provider.
+function route(path, stubs) {
+  const result = {};
+  const code = ts.transpileModule(readFileSync(new URL('../' + path + '.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  new Function('exports', 'require', code)(result, (k) => stubs[k] ?? require(k));
+  return result;
+}
+{
+  let allowed = false,
+    stored;
+  const handlers = route('app/api/requests/route', {
+    '@/lib/auth-check': { requireAdmin: async () => (allowed ? null : new Response(null, { status: 403 })) },
+    '@/lib/storage': {},
+    '@/lib/blacklist': {},
+    '@/lib/rate-limit': { clientIp: () => '', rateLimit: () => true },
+    '@/lib/db-requests': {
+      addRequest: async (row) => {
+        stored = row;
+        return { ...row, id: 'test' };
+      },
+    },
+  });
+  for (const source of ['phone', 'qms']) {
+    const form = new FormData();
+    for (const [key, value] of Object.entries({
+      source,
+      name: 'test',
+      phone: '00000000',
+      serviceTitle: 'test',
+    }))
+      form.set(key, value);
+    const submit = () =>
+      handlers.POST(new Request('http://localhost/api/requests', { method: 'POST', body: form }));
+    allowed = false;
+    assert.equal((await submit()).status, 403);
+    allowed = true;
+    assert.ok((await submit()).ok);
+    assert.equal(stored.source, source);
+  }
+  const token = 'x'.repeat(43);
+  const table = {
+    select: () => table,
+    eq: () => table,
+    maybeSingle: async () => ({
+      data: {
+        token_hash: require('node:crypto').createHash('sha256').update(token).digest('hex'),
+        enabled_at: '2026-01-01T00:00:00Z',
+      },
+    }),
+    insert: async (row) => {
+      stored = row;
+      return {};
+    },
+  };
+  const calls = route('app/api/office/calls/route', {
+    '@/lib/auth-check': {},
+    '@/lib/phone-key': lib('phone-key'),
+    '@/lib/blacklist': { getBlacklistKeys: () => new Set(), isBlacklisted: () => false },
+    '@/lib/supabase': { supabase: { from: () => table } },
+  });
+  const send = (auth, time) =>
+    calls.POST(
+      new Request('http://localhost/api/office/calls', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + auth },
+        body: JSON.stringify({ id: 'abc', event: 'missed', phone: '+968۹۱۲۳۴۵۶۷', occurredAt: time }),
+      }),
+    );
+  assert.equal((await send('a'.repeat(43), date)).status, 401);
+  assert.equal((await send(token, '2025-12-31T23:59:59Z')).status, 400);
+  assert.equal((await send(token, new Date().toISOString())).status, 201);
+  assert.equal(stored.chat_key, '91234567');
+  assert.equal(stored.phone, '+96891234567');
+  console.log('Staff-only request sources and missed-call webhook passed');
+}
+{
+  const push = require('web-push');
+  const vapid = push.generateVAPIDKeys();
+  let details;
+  const table = {
+    select: () => table,
+    eq: () => table,
+    maybeSingle: async () => ({ data: { public_key: vapid.publicKey, private_key: vapid.privateKey } }),
+  };
+  const sender = route('lib/office-push', {
+    'web-push': {
+      default: {
+        sendNotification: (s, b, o) => {
+          details = push.generateRequestDetails(s, b, o);
+        },
+      },
+    },
+    './supabase': { supabase: { from: () => table } },
+    './admin-users': {},
+    './office': {},
+    './office-analysis': {},
+  });
+  assert.equal(sender.validEndpoint('https://example.com/test'), false);
+  assert.equal(sender.validEndpoint('https://fcm.googleapis.com.example.com/test'), false);
+  const keys = {
+    auth: require('node:crypto').randomBytes(16).toString('base64url'),
+    p256dh: push.generateVAPIDKeys().publicKey,
+  };
+  await sender.deliverPush({ endpoint: 'https://fcm.googleapis.com/fcm/send/mock', keys }, true);
+  assert.ok(details.headers.Authorization);
+  assert.ok(details.body.length > 20);
+  console.log('Web Push VAPID signature and encryption passed without sending');
+}
 const board = prioritize(
   [row, { ...row, id: 'b', office_work: { steps: [{ due: '2026-12-15', done: false }] } }],
   [],
@@ -100,7 +233,7 @@ const read = (name) =>
 const claim = async () => (await db.query('select * from office_claim_next()')).rows[0];
 try {
   await db.exec(
-    'create role anon; create role authenticated; create role service_role; create table phone_blacklist(phone_key text primary key);',
+    'create role anon; create role authenticated; create role service_role bypassrls; create table phone_blacklist(phone_key text primary key);',
   );
   const setup = read('sync');
   await db.exec(
@@ -162,6 +295,28 @@ try {
       "insert into office_ledger(request_id,kind,baisa,reference,actor) values ($1,'payment',200000,'REF1','manager')",
       [rid],
     );
+  const insights = readFileSync(
+    new URL('../supabase_migration_office_insights.sql', import.meta.url),
+    'utf8',
+  );
+  await db.exec(insights);
+  await db.exec(insights);
+  await db.exec(`set role service_role;
+    insert into office_usage(stage,model,seconds,usd) values('voice','gpt-transcribe',60,0.0045);
+    insert into office_usage(stage,model,created_at) values('voice','gpt-transcribe',now()-interval '31 days');
+    insert into office_calls(phone,chat_key,actor,external_id) values('00000000','00000000','test','id1');
+    insert into office_vapid values(1,'public','private');`);
+  assert.equal(Number((await db.query('select * from office_usage_report()')).rows[0].usd), 0.0045);
+  await assert.rejects(
+    db.exec(
+      "insert into office_calls(phone,chat_key,actor,external_id) values('00000000','00000000','test','id1')",
+    ),
+  );
+  await db.exec('reset role;set role anon');
+  await assert.rejects(db.exec('select * from office_vapid'));
+  await assert.rejects(db.exec('select * from office_usage_report()'));
+  await db.exec('reset role');
+  console.log('Usage, workload, device permissions and call deduplication passed');
   const monitor = readFileSync(
     new URL('../supabase_migration_office_monitoring.sql', import.meta.url),
     'utf8',

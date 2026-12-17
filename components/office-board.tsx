@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { Phone, ChevronDown, RotateCw, Plus, X, Clock, FileText } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  workload,
+  type MissedCall,
   labels,
   money,
   prioritize,
@@ -18,7 +20,15 @@ import { confirmDialog } from './confirm-dialog';
 import { CustomerThread } from './whatsapp-screen';
 import { phoneKey } from '@/lib/phone-key';
 
-type Dashboard = { rows: CaseRow[]; metrics: Metrics; capacity: number; idleHours: number };
+type Dashboard = {
+  missed: MissedCall[];
+  visitsPerHour: number;
+  callsPerHour: number;
+  rows: CaseRow[];
+  metrics: Metrics;
+  capacity: number;
+  idleHours: number;
+};
 type Task = ReturnType<typeof prioritize>['tasks'][number];
 type Attachment = { id: string; name: string; url?: string; detail?: string };
 const input = 'min-w-0 rounded-lg border border-white/15 bg-[#07111f] px-3 py-2 text-xs text-white';
@@ -277,19 +287,19 @@ function Report({ data }: { data: Dashboard }) {
     if (editor) staff.set(editor, (staff.get(editor) || 0) + 1);
     for (const entry of row.office_ledger) counts.set(entry.actor, (counts.get(entry.actor) || 0) + 1);
   }
-  const occurrences = Array<number>(8).fill(0);
-  for (let i = 0; i < 30; i++) {
-    const weekday = new Date(Date.now() + 14400000 - i * 86400000).getUTCDay() || 7;
-    occurrences[weekday]++;
-  }
-  const slots = [...metrics.hours].sort((a, b) => b.volume - a.volume);
-  const max = slots[0]?.volume || 1;
+  const slots = workload(metrics.hours, rows, data);
+  const max = slots[0]?.load || 1;
   const days = ['', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه', 'شنبه', 'یکشنبه'];
   return (
     <div className="space-y-3 text-xs leading-6">
       <p>
-        واتساپ در ۳۰ روز اخیر · به وقت مسقط · {metrics.answered} نوبت پاسخ · میانگین انتظار{' '}
+        ۳۰ روز اخیر به وقت مسقط · واتساپ · {metrics.answered} نوبت پاسخ · میانگین انتظار{' '}
         {metrics.minutes === null ? '—' : metrics.minutes + ' دقیقه'}
+      </p>
+      <p>
+        جمع ورودی‌ها · {slots.reduce((n, s) => n + s.messages, 0)} پیام ·{' '}
+        {slots.reduce((n, s) => n + s.visits, 0)} مراجعه حضوری · {slots.reduce((n, s) => n + s.calls, 0)}{' '}
+        درخواست تلفنی
       </p>
       {slots.length === 0 && <p>داده‌ای برای گزارش موجود نیست.</p>}
       {slots.slice(0, 10).map((s) => (
@@ -298,18 +308,20 @@ function Report({ data }: { data: Dashboard }) {
             <span>
               {days[s.weekday]} ساعت {s.hour}
             </span>
-            <span>{s.volume} پیام</span>
+            <span>
+              {s.messages} پیام · {s.visits} حضوری · {s.calls} تلفنی
+            </span>
           </div>
           <div className="h-1.5 rounded bg-white/10">
-            <div className="h-full rounded bg-gold" style={{ width: (100 * s.volume) / max + '%' }} />
+            <div className="h-full rounded bg-gold" style={{ width: (100 * s.load) / max + '%' }} />
           </div>
         </div>
       ))}
       {!!slots.length && (
         <p>
-          با ظرفیت {capacity} پیام برای هر نفر در ساعت، برای میانگین شلوغ‌ترین بازه هفتگی حدود{' '}
-          {Math.ceil(max / occurrences[slots[0].weekday] / capacity)} نفر نیاز است. این برآورد فقط حجم پیام‌ها
-          را در نظر می‌گیرد.
+          متوسط نیاز در شلوغ‌ترین ساعت هفته حدود {Math.ceil(max)} نفر است. ظرفیت ساعتی یک نفر برای هر نوع کار
+          به‌تنهایی {capacity} پیام، {data.visitsPerHour} مراجعه حضوری یا {data.callsPerHour} درخواست تلفنی
+          فرض شده است. تماس‌های بی‌پاسخ و درخواست‌های وب در این برآورد نیستند.
         </p>
       )}
       <h4 className="font-bold text-gold">فعالیت ثبت‌شده همکاران · کل دوره</h4>
@@ -319,6 +331,88 @@ function Report({ data }: { data: Dashboard }) {
         </p>
       ))}
     </div>
+  );
+}
+
+function Callbacks({ data, refresh }: { data: Dashboard; refresh: () => void }) {
+  const [phone, setPhone] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function save(id?: string) {
+    setBusy(true);
+    try {
+      const r = await fetch('/api/office/calls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          id ? { action: 'resolve', id } : { action: 'missed', phone, id: crypto.randomUUID() },
+        ),
+      });
+      if (!r.ok) throw Error();
+      if (!id) setPhone('');
+      refresh();
+    } catch {
+      toast.error('ثبت تماس انجام نشد. شماره را بررسی و فهرست را تازه کنید.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  const map = new Map<string, CaseRow>();
+  for (const row of data.rows) {
+    const key = phoneKey(row.phone);
+    if (!map.has(key) || row.office_work?.worth === 'high') map.set(key, row);
+  }
+  const calls = (data.missed || [])
+    .map((c) => ({ ...c, row: map.get(phoneKey(c.phone)) }))
+    .sort(
+      (a, b) =>
+        Number(b.row?.office_work?.worth === 'high') - Number(a.row?.office_work?.worth === 'high') ||
+        a.occurred_at.localeCompare(b.occurred_at),
+    );
+  return (
+    <details className="rounded-xl bg-white/5 p-3 text-xs" open={calls.length > 0}>
+      <summary className="cursor-pointer font-bold">تماس‌های بی‌پاسخ ({calls.length}) · ثبت دستی</summary>
+      <form
+        className="my-2 flex flex-wrap gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <input
+          className={input + ' max-w-56'}
+          type="tel"
+          dir="ltr"
+          aria-label="شماره تماس بی‌پاسخ"
+          placeholder="شماره تماس"
+          required
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+        />
+        <button disabled={busy} className={action}>
+          ثبت تماس بی‌پاسخ
+        </button>
+      </form>
+      <div className="max-h-60 overflow-auto">
+        {calls.map((c) => (
+          <div
+            key={c.id}
+            className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 py-2"
+          >
+            <a
+              className={c.row?.office_work?.worth === 'high' ? 'text-gold' : 'text-white'}
+              href={'tel:' + c.phone}
+            >
+              {c.row?.name || 'شماره جدید'} · <bdi>{c.phone}</bdi>{' '}
+              {c.row?.office_work?.worth === 'high' && '· ارزش بالا'}
+            </a>
+            <span>{new Date(c.occurred_at).toLocaleString('fa-IR', { timeZone: 'Asia/Muscat' })}</span>
+            <button disabled={busy} className={action} onClick={() => save(c.id)}>
+              پیگیری شد
+            </button>
+          </div>
+        ))}
+      </div>
+    </details>
   );
 }
 
@@ -375,6 +469,7 @@ export default function OfficeBoard({ refreshRequests }: { refreshRequests: () =
         </span>
         <span className="text-xs text-gold">{data.metrics.waiting.length} بی‌پاسخ</span>
       </div>
+      <Callbacks data={data} refresh={load} />
       <div className="flex flex-wrap gap-2 text-xs">
         {Object.entries({
           today: 'کارهای باز',

@@ -7,7 +7,8 @@ import { z } from 'zod';
 export async function GET() {
   const { denied } = await requireSuperadmin();
   if (denied) return denied;
-  const [history, failed] = await Promise.all([
+  const [usage, history, failed] = await Promise.all([
+    supabase.rpc('office_usage_report'),
     supabase
       .from('office_notices')
       .select('slot,kind,status,error_code,created_at')
@@ -21,7 +22,7 @@ export async function GET() {
   ]);
   if (history.error || failed.error) return new Response(null, { status: 503 });
   return Response.json(
-    { history: history.data, failed: failed.data, count: failed.count },
+    { usage: usage.data, history: history.data, failed: failed.data, count: failed.count },
     { headers: { 'Cache-Control': 'no-store' } },
   );
 }

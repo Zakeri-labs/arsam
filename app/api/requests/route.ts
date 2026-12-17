@@ -49,7 +49,7 @@ export async function POST(request: Request) {
     } else {
       const formData = await request.formData();
       const origin = formData.get('source');
-      if (origin === 'whatsapp') {
+      if (origin === 'whatsapp' || origin === 'phone' || origin === 'qms') {
         const denied = await requireAdmin(['requests', 'customers']);
         if (denied) return denied;
         source = origin;

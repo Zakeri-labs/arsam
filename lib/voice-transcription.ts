@@ -1,3 +1,4 @@
+import { trackUsage } from './office-usage';
 import { supabase } from './supabase';
 import { activeStarts } from './processing-settings';
 import { MEDIA_BUCKET } from './whatsapp';
@@ -33,7 +34,14 @@ async function convert(job: Claim, key: string, until: number, since: string) {
   form.set('model', 'gpt-transcribe');
   form.set('file', audio.slice(0, audio.size, formats[extension]), 'voice.' + extension);
   const lang = job.requested_language;
-  if (lang && ['fa', 'ar', 'en'].includes(lang)) form.set('language', lang);
+  const fixed = lang && ['fa', 'ar', 'en'].includes(lang) ? lang : null;
+  for (const hint of fixed ? [fixed] : ['ar', 'fa', 'en']) form.append('languages[]', hint);
+  if (!fixed || fixed === 'ar') {
+    const arabic = 'رسالة صوتية لمكتب خدمات في سلطنة عمان، باللهجة الخليجية أو العربية الفصحى.';
+    form.set('prompt', fixed ? arabic : 'پیام صوتی فارسی، عربی یا انگلیسی برای دفتر خدمات در عمان. ' + arabic);
+    const terms = ['تأشيرة', 'الإقامة', 'جواز السفر', 'ريال عماني', 'مسقط', 'رضا'];
+    for (const term of terms.concat(fixed ? ['تجديد التأشيرة'] : ['ویزا', 'تمدید'])) form.append('keywords[]', term);
+  }
   const timeout = until - Date.now() - 4000;
   if (timeout < 1000) return false;
   const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
@@ -45,6 +53,7 @@ async function convert(job: Claim, key: string, until: number, since: string) {
     return false;
   }
   const result = await response.json();
+  await trackUsage('voice', result.usage);
   const text = typeof result?.text === 'string' ? result.text.trim() : '';
   if (!text || text.length > 100000) return false;
   const saved = await supabase.from('whatsapp_messages')
