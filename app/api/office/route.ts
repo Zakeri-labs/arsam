@@ -72,6 +72,14 @@ export async function GET(req: Request) {
   }
   const { rows, metrics, options } = await officeData();
   const blocked = await getBlacklistKeys({ strict: true });
+  const pending = await supabase.from('office_links')
+    .select('message_id,whatsapp_messages!inner(chat_key,chat_phone,contact_name,sent_at,kind,from_me)')
+    .is('request_id',null).is('assigned_at',null).not('insight->>review','is',null)
+    .order('message_id').limit(100);
+  const review = pending.data?.flatMap(link=>{
+    const m = Array.isArray(link.whatsapp_messages) ? link.whatsapp_messages[0] : link.whatsapp_messages;
+    return !m || blocked.has(m.chat_key) ? [] : [{id:link.message_id,...m}];
+  }).sort((a,b)=>Date.parse(b.sent_at)-Date.parse(a.sent_at)) ?? null;
   const calls = await supabase
     .from('office_calls')
     .select('id,phone,occurred_at,resolved_at')
@@ -82,6 +90,7 @@ export async function GET(req: Request) {
     {
       rows,
       metrics,
+      review,
       missed: calls.data.filter((c) => !isBlacklisted(blocked, c.phone)),
       idleHours: options.idleHours,
       capacity: options.capacity,

@@ -54,7 +54,7 @@ assert.equal(invoiceAdvance('٢٠٠٫٥'), 200500);
 assert.equal(invoiceAdvance(''), 0);
 assert.equal(invoiceAdvance('-2'), null);
 assert.equal(invoiceAdvance('1.2345'), null);
-const { statedDeadline, verifiedCharge, toBaisa, prioritize, remaining } = lib('office');
+const { statedDeadline, verifiedCharge, receiptAmount, toBaisa, prioritize, remaining } = lib('office');
 assert.equal(statedDeadline('تا ۱۹ دسامبر ۲۰۲۶ وقت دارم'), '2026-12-19');
 assert.equal(statedDeadline('تا ۳۱ فوریه ۲۰۲۶'), null);
 assert.equal(verifiedCharge('هزینه ۲۰۰۰ ریال عمان است', '2.000'), null);
@@ -299,6 +299,17 @@ assert.equal(board.tasks[0].balance, 1500000);
   assert.equal(saved.office_options.alerts,true);
   assert.equal(saved.office_options.pendingAlerts,false);
   assert.equal(saved.office_revision,8);
+  const failed = {status:'failed',error_code:'WA 100',provider_id:null};
+  state=undefined;
+  let lookup;
+  table.eq=(column,value)=>{if(column==='slot')lookup=value;return table;};
+  table.maybeSingle=async()=>({data:lookup==='activation-7'?failed:state});
+  await api.activateAlerts(options,7);
+  assert.equal(sent,2);
+  assert.equal(lookup,'activation-7-v2');
+  state=failed;
+  await api.activateAlerts(options,7);
+  assert.equal(sent,2);
   console.log('Approval, revision, duplicate and delivery checks passed without sending');
 }
 const read = (name) =>
@@ -493,3 +504,10 @@ try {
 } finally {
   await db.close();
 }
+
+assert.equal(verifiedCharge('هزینه دو هزار و دویست و پنجاه ریال عمانی', '2250'), '2250');
+assert.equal(verifiedCharge('هزینه دو هزار و دویست ریال', '200'), null);
+assert.equal(verifiedCharge('دویست ریال ایران', '200'), null);
+assert.equal(receiptAmount('۲٬۰۰۰٫۵۰۰','ریال عمانی'), '2000.5');
+assert.equal(receiptAmount('100','ریال'), null);
+assert.equal(receiptAmount('2,00','OMR'), null);

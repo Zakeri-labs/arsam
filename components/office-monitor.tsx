@@ -21,6 +21,7 @@ const labels: Record<string, string> = {
   delivered: 'تحویل شد',
   read: 'خوانده شد',
   failed: 'ناموفق',
+  'WA 100': 'واتساپ پارامتر ارسال را نپذیرفت (۱۰۰)',
   connector: 'کلید سرویس تنظیم نشده',
   network: 'خطای ارتباط، وضعیت تحویل نامشخص',
 };

@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {OfficeMessage,closest,type Insight,type Destination} from './office-message';
-import {remaining, urgency} from '@/lib/office';
+import {remaining, urgency, receiptAmount} from '@/lib/office';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { ArrowRight, ArrowDown, FileText, Loader2, Phone, RefreshCw, Search } from 'lucide-react';
 import { documentKinds, documentLabels, type DocumentResult } from '@/lib/document-fields';
 import { phoneKey } from '@/lib/phone-key';
 import { customerDirectory, type CaseSummary, type Contact } from '@/lib/customer-cases';
+import ArchiveVoices from './archive-voices';
 import VoiceTranscript from './voice-transcript';
 import BlacklistButton from '@/components/blacklist-button';
 
@@ -34,6 +35,7 @@ interface Message {
   kind: string;
   body: string | null;
   transcript?: string | null;
+  voiceSummary?: string;
   documentResult?: DocumentResult;
   documentState?: 'queued' | 'processing' | 'failed';
   voiceState?: 'archive' | 'queued' | 'processing' | 'failed' | 'ready';
@@ -124,6 +126,8 @@ function DocumentReview({ message }: { message: Message }) {
       </>}
   </div>;
   return <div dir="rtl" className="max-w-sm space-y-1 border-t border-white/10 pt-2 text-xs leading-6">
+    {doc.kind === 'receipt' && !receiptAmount(doc.amount,doc.currency) &&
+      <p className="text-amber-200">مبلغ یا واحد ریال عمان قطعی نیست. پیش از ثبت مالی، اصل رسید را بررسی کنید.</p>}
     <div className="font-bold text-emerald-300">{documentKinds[doc.kind]} · استخراج خودکار</div>
     <p className="break-words">{doc.summary}</p>
     <dl>
@@ -181,7 +185,7 @@ function MessageBody({ m, result, transcribe }: {
       {m.voiceState && !(m.voiceState === 'archive' && transcript) &&
         <VoiceProgress key={m.id + m.voiceState} message={m} result={result} transcribe={transcribe} />}
       {m.kind === 'voice' && transcript && (
-        <VoiceTranscript key={m.id} id={m.id} text={transcript} />
+        <VoiceTranscript key={m.id} id={m.id} text={transcript} cached={m.voiceSummary} />
       )}
       {media && (m.kind === 'image' || m.kind === 'sticker') && (
         // eslint-disable-next-line @next/next/no-img-element
@@ -193,6 +197,8 @@ function MessageBody({ m, result, transcribe }: {
           <FileText size={14} /> {m.mediaName || 'دانلود فایل'}
         </a>
       )}
+      {media && /\.psd$/i.test(m.mediaName || '') && !m.documentResult &&
+        <p className="text-xs leading-6 text-amber-200">فایل فتوشاپ قابل استخراج خودکار نیست. فایل را دانلود و بررسی کنید یا نسخهٔ PDF یا تصویر بگیرید.</p>}
       {!media && m.kind !== 'text' && !(m.kind === 'other' && m.body) && (
         <span className="block text-[11px] leading-5 text-white/55">
           {m.kind === 'other'
@@ -242,7 +248,7 @@ async function fetchBatch(params: URLSearchParams, signal: AbortSignal) {
 type ThreadState = { items: Message[]; first: number; more: boolean };
 type Mode = 'initial' | 'older' | 'refresh';
 
-function Thread({ chat, onRead, readAt, caseId, openCase }: { openCase?: (id: string) => void; caseId?: string; chat: Pick<Conversation, 'chatKey'>; readAt?: string; onRead: (stamp: string) => void }) {
+function Thread({ focus, chat, onRead, readAt, caseId, openCase }: { focus?:string; openCase?: (id: string) => void; caseId?: string; chat: Pick<Conversation, 'chatKey'>; readAt?: string; onRead: (stamp: string) => void }) {
   const [filter,setFilter]=useState('all');
   const [priority,setPriority]=useState('all');
   const [onlyCase,setOnlyCase]=useState(false);
@@ -295,6 +301,7 @@ function Thread({ chat, onRead, readAt, caseId, openCase }: { openCase?: (id: st
       // Catch up even if more than one batch arrived while the tab was hidden.
       do {
         const params = new URLSearchParams({ chat: key });
+        if (focus) params.set('focus',focus);
         if (before) {
           params.set('before_at', before.sentAt);
           params.set('before_id', before.id);
@@ -334,7 +341,7 @@ function Thread({ chat, onRead, readAt, caseId, openCase }: { openCase?: (id: st
         setOlder(false);
       }
     }
-  }, [key]);
+  }, [key,focus]);
 
   useEffect(() => {
     void load('initial');
@@ -380,6 +387,7 @@ function Thread({ chat, onRead, readAt, caseId, openCase }: { openCase?: (id: st
       {failure && <Retry onClick={() => load(failure, thread)} />}
       {older && <div className="pointer-events-none absolute inset-x-0 top-0 z-10 bg-[#0b172a]/80"><Spinner /></div>}
       <div className="flex flex-wrap gap-1 px-3 py-2 text-xs text-white">
+        {openCase && <ArchiveVoices key={key} chat={key} convert={transcribe} results={archives} />}
         <select className="rounded-lg bg-[#152642] p-2" aria-label="نوع پیام" value={filter} onChange={e=>setFilter(e.target.value)}>
           {Object.entries({all:'همه پیام‌ها',text:'متن',voice:'ویس',image:'عکس',document:'سند',video:'ویدیو'}).map(([k,v])=><option key={k} value={k}>{v}</option>)}
         </select>
@@ -444,6 +452,11 @@ type ReadMap = Record<string, string>;
 
 // Looking up a case must not clear the inbox unread indicator.
 const keepUnread = () => {};
+export function ReviewMessage({chatKey,id}:{chatKey:string;id:string}) {
+  return <div className="flex h-[46dvh] flex-col">
+    <Thread focus={id} key={id} chat={{chatKey}} onRead={keepUnread} />
+  </div>;
+}
 export function CustomerThread({ chatKey, count, caseId }: { caseId?: string; chatKey: string; count?: number }) {
   const [visible, setVisible] = useState(false);
   if (!chatKey) return null;

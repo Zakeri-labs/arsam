@@ -296,12 +296,13 @@ export interface ThreadCursor { sentAt: string; id: string }
  * The newest THREAD_PAGE messages of a chat, or the ones just before `before`,
  * returned oldest first for display. `hasMore` is true when older ones exist.
  */
-export async function getThread(chatKey: string, before?: ThreadCursor | null) {
+export async function getThread(chatKey: string, before?: ThreadCursor | null, focus?:string | null) {
   let query = supabase
     .from('whatsapp_messages')
     .select('id, from_me, sent_at, kind, body, media_path, media_mime, media_name')
     .eq('chat_key', chatKey);
-  if (before) {
+  if (focus) query = query.eq('id',focus);
+  else if (before) {
     // values are validated by the route; quoted because ids contain ':' and '@'
     query = query.or(`sent_at.lt."${before.sentAt}",and(sent_at.eq."${before.sentAt}",id.lt."${before.id}")`);
   }
@@ -314,15 +315,17 @@ export async function getThread(chatKey: string, before?: ThreadCursor | null) {
   const rows = (data || []).slice(0, THREAD_PAGE).reverse();
   // Fetch only the requested page. A missing voice migration must not break the inbox.
   const voiceIds = rows.filter(r => r.kind === 'voice').map(r => r.id);
+  const summaries = new Map<string,string>();
   const transcripts = new Map<string, string>();
   const voiceStates = new Map<string, 'archive' | 'queued' | 'processing' | 'failed' | 'ready'>();
   const starts = rows.some(r => ['voice', 'document', 'image'].includes(r.kind)) ? await activeStarts() : null;
   const since = starts?.voice;
   if (voiceIds.length) {
     const { data: voices, error: voiceError } = await supabase.from('whatsapp_messages')
-      .select('id, voice_text, voice_requested_language, voice_attempts, voice_retry_at, sent_at, media_path').eq('chat_key', chatKey).in('id', voiceIds);
+      .select('id, voice_text, voice_summary, voice_requested_language, voice_attempts, voice_retry_at, sent_at, media_path').eq('chat_key', chatKey).in('id', voiceIds);
     if (voiceError && voiceError.code !== '42703') console.error('Voice lookup failed', voiceError.code);
     for (const voice of voices ?? []) {
+      if (voice.voice_summary) summaries.set(voice.id,voice.voice_summary);
       if (voice.voice_text) transcripts.set(voice.id, voice.voice_text);
       if (since && voice.media_path && Date.parse(voice.sent_at) < Date.parse(since) && !voice.voice_text)
         voiceStates.set(voice.id, 'archive');
@@ -366,6 +369,7 @@ export async function getThread(chatKey: string, before?: ThreadCursor | null) {
     hasMore,
     messages: rows.map(r => ({
       id: r.id, fromMe: r.from_me, sentAt: r.sent_at, kind: r.kind, body: r.body,
+      voiceSummary: summaries.get(r.id),
       transcript: transcripts.get(r.id) ?? null,
       voiceState: voiceStates.get(r.id),
       documentResult: documents.get(r.id), documentState: docStates.get(r.id),

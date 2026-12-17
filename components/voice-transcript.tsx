@@ -80,7 +80,7 @@ function VoiceSummary({ id }: { id: string }) {
   );
 }
 
-export default function VoiceTranscript({ id, text }: { id: string; text: string }) {
+export default function VoiceTranscript({ id, text, cached }: { id: string; text: string; cached?: string }) {
   const paragraph = useRef<HTMLParagraphElement>(null);
   const region = useId();
   const [expanded, setExpanded] = useState(false);
@@ -130,8 +130,10 @@ export default function VoiceTranscript({ id, text }: { id: string; text: string
             </DialogContent>
           </Dialog>
         </div>
-        <VoiceSummary key={text} id={id} />
       </>}
+      {cached ? <div className="mt-2 rounded-xl bg-gold/5 p-3 text-xs leading-6">
+        <strong className="text-gold">خلاصه هوشمند</strong><p dir="auto">{cached}</p>
+      </div> : (long || text.length >= 200) && <VoiceSummary key={text} id={id} />}
     </section>
   );
 }
