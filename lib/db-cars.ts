@@ -894,9 +894,14 @@ export async function deleteReservation(id: string): Promise<{ contractIds: stri
 
 // --- TRANSACTIONS CRUD ---
 export async function getTransactions(): Promise<CarTransaction[]> {
-  const { data, error } = await supabase.from('car_transactions').select('*').order('created_at', { ascending: false });
-  ensureOk('car_transactions select', error);
-  return (data || []).map(transactionFromRow);
+  const rows:CarTransaction[]=[];
+  for(let offset=0;;offset+=500) {
+    const {data,error}=await supabase.from('car_transactions').select('*')
+      .order('created_at',{ascending:false}).order('id').range(offset,offset+499);
+    ensureOk('car_transactions select',error);
+    rows.push(...(data||[]).map(transactionFromRow));
+    if (!data || data.length<500) return rows;
+  }
 }
 
 export async function saveTransaction(txData: Partial<CarTransaction>): Promise<CarTransaction> {

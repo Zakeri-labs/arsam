@@ -75,6 +75,7 @@ interface RequestFile {
 }
 
 interface ServiceRequest {
+  caseFiles?: {name:string; url:string; origin:string; date:string; image:boolean}[];
   id: string;
   name: string;
   phone: string;
@@ -1403,9 +1404,9 @@ export default function AdminPage() {
                     </div>
 
                     {/* Files attached summary */}
-                    {req.files && req.files.length > 0 && (
+                    {(req.files?.length||0)+(req.caseFiles?.length||0) > 0 && (
                       <div className="flex items-center justify-between text-[10px] text-gold font-bold bg-gold/10 px-2.5 py-1 rounded-lg border border-gold/20">
-                        <span>📎 {req.files.length} مدرک و فایل پیوست</span>
+                        <span>📎 {(req.files?.length||0)+(req.caseFiles?.length||0)} مدرک و فایل پیوست</span>
                         <span className="text-white/40 font-normal">مشاهده</span>
                       </div>
                     )}

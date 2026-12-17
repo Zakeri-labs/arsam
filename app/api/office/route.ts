@@ -1,3 +1,4 @@
+import { METHOD_LABELS } from '@/lib/reports';
 import { createHash } from 'node:crypto';
 import { verifyAdminAuth } from '@/lib/auth-check';
 import { supabase } from '@/lib/supabase';
@@ -45,6 +46,7 @@ export async function GET(req: Request) {
           kind: m.kind,
           at: m.sent_at,
           origin: 'واتساپ',
+          download:['image','document'].includes(m.kind) ? '/api/office/files?'+new URLSearchParams({case:id,file:'wa-'+l.message_id}) : undefined,
           name: m.media_name || m.kind,
           url: signed.data?.signedUrl,
           detail: m.voice_text || m.document_result?.summary,
@@ -61,6 +63,7 @@ export async function GET(req: Request) {
         id: f.id,
         name: f.name,
         origin: 'بارگذاری دفتر',
+        download:'/api/office/files?'+new URLSearchParams({case:id,file:'upload-'+f.id}),
         at: f.created_at,
         kind: f.path.endsWith('.pdf') ? 'document' : 'image',
         url: (await supabase.storage.from(MEDIA_BUCKET).createSignedUrl(f.path, 300)).data?.signedUrl,
@@ -181,6 +184,8 @@ export async function POST(req: Request) {
     if (result.error?.code === '23514') return status(422);
     return status(result.error && result.error.code !== '23505' ? 503 : result.data ? 204 : 409);
   }
+  if (body.action==='ledger' && body.kind==='payment' &&
+      (typeof body.paymentMethod!=='string' || !Object.hasOwn(METHOD_LABELS,body.paymentMethod))) return status(400);
   const source = body.source || null;
   let receipt_digest: string | null = null;
   if (source) {
@@ -241,6 +246,7 @@ export async function POST(req: Request) {
     actor,
     source_id: source,
     receipt_digest,
+    payment_method:body.kind==='payment'?body.paymentMethod:null,
   });
   return status(entry.error ? (entry.error.code === '23505' ? 409 : 503) : 204);
 }

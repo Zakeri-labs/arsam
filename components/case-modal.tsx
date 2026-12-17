@@ -2,7 +2,7 @@
 
 import { phoneKey } from '@/lib/phone-key';
 import { CustomerThread } from './whatsapp-screen';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { motion } from 'framer-motion';
 import {
@@ -17,7 +17,9 @@ export interface RequestFile {
   url?: string;
 }
 
+type Attachment = { name:string; url:string; origin:string; date:string; image:boolean };
 export interface ServiceRequest {
+  caseFiles?: Attachment[];
   id: string;
   name: string;
   phone: string;
@@ -74,6 +76,23 @@ export default function CaseModal({
   const [queueStatus, setQueueStatus] = useState<string>(request.queueStatus || 'waiting');
   const [description, setDescription] = useState<string>(request.description || '');
   const [files, setFiles] = useState<RequestFile[]>(request.files || []);
+  const [attachments,setAttachments]=useState<Attachment[]>(request.caseFiles||[]);
+  const [fileError,setFileError]=useState(false);
+  useEffect(()=>{
+    const controller=new AbortController();
+    async function refresh(){
+      try {
+        const r=await fetch('/api/office/files?'+new URLSearchParams({case:request.id}),{cache:'no-store',signal:controller.signal});
+        if(!r.ok) throw Error();
+        const list=await r.json();
+        if(!Array.isArray(list)) throw Error();
+        if(!controller.signal.aborted){setAttachments(list);setFileError(false);}
+      } catch {if(!controller.signal.aborted)setFileError(true);}
+    }
+    void refresh();
+    const timer=setInterval(()=>{if(!document.hidden)void refresh();},15000);
+    return ()=>{clearInterval(timer);controller.abort();};
+  },[request.id]);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -134,6 +153,7 @@ export default function CaseModal({
       if (res.ok) {
         onUpdateSuccess({
           ...request,
+          caseFiles:attachments,
           source,
           queueStatus,
           description,
@@ -309,7 +329,7 @@ export default function CaseModal({
         {/* Documents & File Upload */}
         <div className="space-y-3 bg-[#0f1e37] p-4 rounded-2xl border border-white/10">
           <div className="flex items-center justify-between">
-            <label className="text-xs font-black text-white/70">مدارک و فایل‌های پرونده ({files.length} مورد):</label>
+            <label className="text-xs font-black text-white/70">مدارک و فایل‌های پرونده ({files.length+attachments.length} مورد)</label>
 
             {/* Admin Upload Button */}
             <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gold text-[#0f1e37] text-xs font-black hover:brightness-110 cursor-pointer transition-all shadow-xs">
@@ -325,6 +345,18 @@ export default function CaseModal({
             </label>
           </div>
 
+          {fileError && <p className="text-xs text-amber-200">تازه‌سازی پیوست‌های دفتر و واتساپ انجام نشد.</p>}
+          {!!attachments.length && <div className="max-h-60 space-y-2 overflow-y-auto">
+            {attachments.map(f=><div key={f.url} className="flex items-center gap-2 rounded-xl bg-[#07111f] p-2 text-xs">
+              {f.image ? <a href={f.url+'&preview=1'} target="_blank" rel="noopener noreferrer" className="shrink-0">
+                <img src={f.url+'&preview=1'} alt={f.name} loading="lazy" className="h-12 w-12 rounded object-cover" />
+              </a> : <FileText size={18} className="shrink-0 text-gold" />}
+              <div className="min-w-0 flex-1"><div dir="auto" className="break-all">{f.name}</div>
+                <div className="text-white/60">{f.origin} · {new Date(f.date).toLocaleString('fa-IR',{timeZone:'Asia/Muscat'})}</div>
+              </div>
+              <a href={f.url} download={f.name} className="flex shrink-0 items-center gap-1 rounded-lg bg-gold/20 p-2 text-gold"><Download size={13}/>دانلود</a>
+            </div>)}
+          </div>}
           {files.length > 0 ? (
             <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
               {files.map((file, idx) => (
@@ -352,7 +384,7 @@ export default function CaseModal({
                 </div>
               ))}
             </div>
-          ) : (
+          ) : !attachments.length && !fileError && (
             <p className="text-center py-4 text-white/40 text-xs">
               هیچ مدرکی تاکنون آپلود نشده است
             </p>

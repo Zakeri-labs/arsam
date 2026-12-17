@@ -11,6 +11,7 @@ export type Media = {
   origin: string;
   at: string;
   url?: string;
+  download?: string;
   detail?: string;
 };
 export function Files({ id, files, reload }: { id: string; files: Media[]; reload: () => void }) {
@@ -69,6 +70,7 @@ export function Files({ id, files, reload }: { id: string; files: Media[]; reloa
             <img alt={f.name} className="max-h-56" loading="lazy" src={f.url} />
           )}
           <p>{f.detail}</p>
+          {f.download && <a className="ms-1 me-4 inline-block py-2 text-emerald-200" href={f.download} download>دانلود فایل</a>}
           {f.url ? (
             <a className="text-gold" target="_blank" rel="noopener noreferrer" href={f.url}>
               مشاهده اصل فایل

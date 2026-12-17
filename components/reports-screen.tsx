@@ -123,8 +123,8 @@ export default function ReportsScreen() {
       {
         name: 'به تفکیک خودرو',
         rows: [
-          ['خودرو', ...['rent', 'extraKm', 'damage', 'otherIncome'].map(k => CATEGORY_LABELS[k as ReportCategory]), 'کل درآمد', 'هزینه سرویس', 'نتیجه‌ی خالص', 'ودیعه‌ی نگهداری‌شده', 'مطالبات', 'تعداد ردیف'],
-          ...report.byCar.map(c => [nameOfCar(c.carId), c.byCategory.rent, c.byCategory.extraKm, c.byCategory.damage, c.byCategory.otherIncome, c.totalIncome, c.maintenance, c.net, c.depositsHeld, c.receivables, c.count]),
+          ['خودرو', ...['rent', 'extraKm', 'damage', 'officePayment', 'otherIncome'].map(k => CATEGORY_LABELS[k as ReportCategory]), 'کل درآمد', 'هزینه سرویس', 'نتیجه‌ی خالص', 'ودیعه‌ی نگهداری‌شده', 'مطالبات', 'تعداد ردیف'],
+          ...report.byCar.map(c => [nameOfCar(c.carId), c.byCategory.rent, c.byCategory.extraKm, c.byCategory.damage, c.byCategory.officePayment, c.byCategory.otherIncome, c.totalIncome, c.maintenance, c.net, c.depositsHeld, c.receivables, c.count]),
         ],
       },
       {
@@ -184,7 +184,7 @@ export default function ReportsScreen() {
           <label className="text-[11px] font-bold text-white/55">
             خودرو
             <select value={carId} onChange={e => setCarId(e.target.value)} className="mt-1 block max-w-[240px] rounded-lg border border-white/15 bg-[#0f1e37] px-2.5 py-1.5 text-[12px] text-white">
-              <option value="">همه‌ی خودروها</option>
+              <option value="">همهٔ تراکنش‌ها</option>
               {cars.map(c => <option key={c.id} value={c.id}>{carLabel(c)}</option>)}
               <option value={NO_CAR}>بدون خودرو</option>
             </select>
@@ -217,7 +217,7 @@ export default function ReportsScreen() {
       {view === 'summary' && (
         <>
           <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Stat label="کل درآمد" value={report.totalIncome} tone="text-emerald-300" icon={<TrendingUp size={13} />} hint="اجاره + کیلومتر اضافه + خسارت + سایر" />
+            <Stat label="کل درآمد" value={report.totalIncome} tone="text-emerald-300" icon={<TrendingUp size={13} />} hint="دریافتی دفتر + اجاره + کیلومتر اضافه + خسارت + سایر" />
             <Stat label="هزینه سرویس و تعمیرات" value={report.maintenanceExpense} tone="text-rose-300" icon={<TrendingDown size={13} />} />
             <Stat label="نتیجه‌ی خالص" value={report.netResult} tone={report.netResult >= 0 ? 'text-gold' : 'text-rose-300'} icon={<Scale size={13} />} hint="درآمد منهای هزینه (بدون ودیعه)" />
             <Stat label="مطالبات از مشتریان" value={report.receivables} tone="text-amber-300" icon={<Clock size={13} />} hint="هنوز پرداخت نشده" />
@@ -295,16 +295,16 @@ export default function ReportsScreen() {
           <table className="w-full min-w-[900px] text-[12px]">
             <thead>
               <tr className="border-b border-white/10">
-                <th className={th}>خودرو</th><th className={th}>اجاره</th><th className={th}>کیلومتر اضافه</th><th className={th}>خسارت</th><th className={th}>سایر درآمد</th>
+                <th className={th}>خودرو</th><th className={th}>اجاره</th><th className={th}>کیلومتر اضافه</th><th className={th}>خسارت</th><th className={th}>دریافتی دفتر</th><th className={th}>سایر درآمد</th>
                 <th className={th}>کل درآمد</th><th className={th}>هزینه سرویس</th><th className={th}>خالص</th><th className={th}>ودیعه‌ی نگهداری‌شده</th><th className={th}>مطالبات</th>
               </tr>
             </thead>
             <tbody>
-              {report.byCar.length === 0 && <tr><td className="px-3 py-6 text-center text-white/45" colSpan={10}>ردیفی در این بازه نیست.</td></tr>}
+              {report.byCar.length === 0 && <tr><td className="px-3 py-6 text-center text-white/45" colSpan={11}>ردیفی در این بازه نیست.</td></tr>}
               {report.byCar.map(c => (
                 <tr key={c.carId} className="border-t border-white/5">
                   <td className={`${td} font-bold`}>{nameOfCar(c.carId)}</td>
-                  <td className={num}>{fmt(c.byCategory.rent)}</td><td className={num}>{fmt(c.byCategory.extraKm)}</td><td className={num}>{fmt(c.byCategory.damage)}</td><td className={num}>{fmt(c.byCategory.otherIncome)}</td>
+                  <td className={num}>{fmt(c.byCategory.rent)}</td><td className={num}>{fmt(c.byCategory.extraKm)}</td><td className={num}>{fmt(c.byCategory.damage)}</td><td className={num}>{fmt(c.byCategory.officePayment)}</td><td className={num}>{fmt(c.byCategory.otherIncome)}</td>
                   <td className={`${num} font-bold text-emerald-300`}>{fmt(c.totalIncome)}</td>
                   <td className={`${num} text-rose-300`}>{fmt(c.maintenance)}</td>
                   <td className={`${num} font-bold ${c.net >= 0 ? 'text-gold' : 'text-rose-300'}`}>{fmt(c.net)}</td>
@@ -315,7 +315,7 @@ export default function ReportsScreen() {
               {report.byCar.length > 0 && (
                 <tr className="border-t border-white/15 bg-white/5 font-black">
                   <td className={td}>جمع</td>
-                  {(['rent', 'extraKm', 'damage', 'otherIncome'] as const).map(k => <td key={k} className={num}>{fmt(report.byCar.reduce((s, c) => s + c.byCategory[k], 0))}</td>)}
+                  {(['rent', 'extraKm', 'damage', 'officePayment', 'otherIncome'] as const).map(k => <td key={k} className={num}>{fmt(report.byCar.reduce((s, c) => s + c.byCategory[k], 0))}</td>)}
                   <td className={`${num} text-emerald-300`}>{fmt(report.totalIncome)}</td>
                   <td className={`${num} text-rose-300`}>{fmt(report.maintenanceExpense)}</td>
                   <td className={`${num} ${report.netResult >= 0 ? 'text-gold' : 'text-rose-300'}`}>{fmt(report.netResult)}</td>

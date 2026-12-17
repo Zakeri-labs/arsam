@@ -17,6 +17,7 @@ import {
   type Metrics,
   type Proposal,
 } from '@/lib/office';
+import { METHOD_LABELS } from '@/lib/reports';
 import { confirmDialog } from './confirm-dialog';
 import { Invoice, Files, type Media } from './office-invoice';
 import { Plan, Week, tone } from './office-plan';
@@ -48,7 +49,7 @@ function Details({ task, refresh, invoices }: { invoices: boolean; task: Task; r
   const [steps, setSteps] = useState(original?.steps || []);
   const [next, setNext] = useState(original?.next_action || '');
   const [worth, setWorth] = useState<Work['worth']>(original?.worth || 'unknown');
-  const [entry, setEntry] = useState<Proposal & { source?: string }>({
+  const [entry, setEntry] = useState<Proposal & { source?: string; paymentMethod?: string }>({
     kind: 'charge',
     amount: '',
     reference: '',
@@ -91,7 +92,7 @@ function Details({ task, refresh, invoices }: { invoices: boolean; task: Task; r
       if (data.action === 'ledger' || data.action === 'dismiss')
         setEntry({ kind: 'charge', amount: '', reference: '' });
       refresh();
-      toast.success('ثبت شد');
+      toast.success(data.action==='ledger' && data.kind==='payment' ? 'وصول وجه در پرونده و حسابداری ثبت شد' : 'ثبت شد');
     } catch {
       toast.error('خطای ارتباط با سرور');
     } finally {
@@ -102,6 +103,7 @@ function Details({ task, refresh, invoices }: { invoices: boolean; task: Task; r
     const value = toBaisa(entry.amount);
     if (!value || !entry.reference?.trim()) return toast.error('مبلغ مثبت و شماره مرجع لازم است.');
     const payment = entry.kind === 'payment';
+    if (payment && !entry.paymentMethod) return toast.error('حساب یا صندوق دریافت‌کننده را انتخاب کنید.');
     if (
       await confirmDialog({
         title: payment ? 'تأیید وصول وجه' : 'تأیید هزینه خدمت',
@@ -111,7 +113,7 @@ function Details({ task, refresh, invoices }: { invoices: boolean; task: Task; r
           money(value) +
           ' ریال عمان · ' +
           entry.reference +
-          (payment ? ' — واریز را در حساب بانکی بررسی کرده‌اید؟' : ''),
+          (payment ? ' · '+METHOD_LABELS[entry.paymentMethod as keyof typeof METHOD_LABELS]+' · وصول وجه بررسی شده و در حسابداری ثبت شود؟' : ''),
         confirmText: 'تأیید و ثبت',
       })
     )
@@ -248,6 +250,7 @@ function Details({ task, refresh, invoices }: { invoices: boolean; task: Task; r
             <span>
               {e.kind === 'payment' ? 'پرداخت' : 'هزینه'} {money(e.baisa)}
             </span>
+            {e.kind==='payment' && <span className="text-emerald-300">ثبت‌شده در حسابداری</span>}
             <bdi>{e.reference}</bdi>
             <span>{new Date(e.created_at).toLocaleDateString('fa-IR')}</span>
           </div>
@@ -297,6 +300,11 @@ function Details({ task, refresh, invoices }: { invoices: boolean; task: Task; r
             value={entry.reference || ''}
             onChange={(e) => setEntry({ ...entry, reference: e.target.value })}
           />
+          {entry.kind==='payment' && <select className={input+' max-w-full'} aria-label="حساب دریافت‌کننده"
+            value={entry.paymentMethod||''} onChange={e=>setEntry({...entry,paymentMethod:e.target.value})}>
+            <option value="">حساب دریافت‌کننده را انتخاب کنید</option>
+            {Object.entries(METHOD_LABELS).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+          </select>}
           <button className={action} disabled={busy} onClick={postEntry}>
             تأیید و ثبت
           </button>
@@ -544,7 +552,7 @@ export default function OfficeBoard({
         {data.review.map(m=><div key={m.id} className="mt-2 border-t border-white/10">
           <div className="flex flex-wrap items-center gap-3">
             <button className="py-3 text-right" aria-expanded={reviewId===m.id} onClick={()=>setReviewId(reviewId===m.id?'':m.id)}>
-              {m.contact_name || m.chat_phone || m.chat_key} · {m.from_me?'دفتر':'مشتری'} · {new Date(m.sent_at).toLocaleString('fa-IR',{timeZone:'Asia/Muscat'})} · {m.linked?'بررسی زمان اتصال':'بدون پرونده'} · {reviewId===m.id?'بستن':'بررسی پیام'}
+              {m.contact_name || m.chat_phone || m.chat_key} · {m.from_me?'دفتر':'مشتری'} · {new Date(m.sent_at).toLocaleString('fa-IR',{timeZone:'Asia/Muscat'})} · {m.linked?'بررسی زمان اتصال':m.kind==='image'||m.kind==='document'?'مدرک بدون پرونده':'بدون پرونده'} · {reviewId===m.id?'بستن':'بررسی پیام'}
             </button>
             <button className="text-emerald-200" onClick={()=>onChat({name:m.contact_name||'',phone:m.chat_phone||m.chat_key})}>گفتگوی کامل</button>
           </div>

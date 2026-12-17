@@ -416,9 +416,24 @@ try {
   assert.equal(await resolve('next',rid),false);
   assert.equal((await db.query("select insight->>'action' a from office_links where message_id='next'")).rows[0].a,'continue');
   await db.exec("update requests set created_at=(select sent_at from whatsapp_messages where id='new')");
+  const paymentsSQL=readFileSync(new URL('../supabase_migration_case_files_accounting.sql',import.meta.url),'utf8');
+  await db.exec(`create table car_transactions(id text primary key,customer_name text,amount numeric check(amount<>999),
+    type text,payment_method text,description text,transaction_date date,created_at timestamptz,payment_status text,
+    recorded_by text,received_at timestamptz,received_by text);`);
+  await db.exec(paymentsSQL);
+  await db.exec(paymentsSQL);
+  const attachments=async()=> (await db.query('select request_id,kind from office_case_files')).rows;
+  assert.deepEqual(await attachments(),[{request_id:rid,kind:'image'}]);
+  await db.exec("begin;update whatsapp_messages set media_path=null where id='next'");
+  assert.deepEqual(await attachments(),[]);
+  await db.exec("update whatsapp_messages set media_path='file.pdf',kind='document' where id='next'");
+  assert.deepEqual(await attachments(),[{request_id:rid,kind:'document'}]);
+  await db.exec("update requests set phone='12345678'");
+  assert.deepEqual(await attachments(),[]);
+  await db.exec('rollback');
   const pay = () =>
     db.query(
-      "insert into office_ledger(request_id,kind,baisa,reference,actor) values ($1,'payment',200000,'REF1','manager')",
+      "insert into office_ledger(request_id,kind,baisa,reference,actor,payment_method) values ($1,'payment',200125,'REF1','manager','bank_reza')",
       [rid],
     );
   const insights = readFileSync(
@@ -518,8 +533,25 @@ try {
   await assert.rejects(db.query("insert into office_invoice(request_id,title,actor) values($1,'empty','staff')", [other]), {code:'23514'});
   await db.query("update office_invoice set advance=200000 where request_id=$1", [rid]);
   console.log('Office timeline, assignment, invoice numbering, event locks and ledger guard passed');
+  assert.equal((await db.query('select * from car_transactions')).rows.length,0);
   await pay();
   await assert.rejects(pay());
+  const tx=(await db.query('select * from car_transactions')).rows;
+  assert.equal(tx.length,1);
+  assert.equal(Number(tx[0].amount),200.125);
+  assert.equal(tx[0].payment_method,'bank_reza');
+  assert.ok(tx[0].received_at);
+  const report=lib('reports').buildFinancialReport([{id:tx[0].id,amount:Number(tx[0].amount),type:tx[0].type,
+    paymentMethod:tx[0].payment_method,transactionDate:'2026-12-17',receivedAt:'2026-12-17',paymentStatus:'paid'}],{});
+  assert.equal(report.totalIncome,200.125);
+  assert.equal(report.byCategory.find(c=>c.category==='officePayment').paid,200.125);
+  assert.equal(report.accounts.find(c=>c.method==='bank_reza').incoming,200.125);
+  assert.equal(report.byCar[0].byCategory.rent,0);
+  await assert.rejects(db.exec('delete from car_transactions'));
+  await assert.rejects(db.exec('update car_transactions set received_at=null'));
+  await assert.rejects(db.query("insert into office_ledger(request_id,kind,baisa,reference,actor,payment_method) values ($1,'payment',999000,'FAIL','manager','cash_reza')",[rid]));
+  assert.equal((await db.query("select * from office_ledger where reference='FAIL'")).rows.length,0);
+  console.log('Linked attachments, atomic accounting, account balances, reporting and rollback passed');
   await db.exec("insert into phone_blacklist values('91234567')");
   assert.equal((await db.query('select office_metrics() as stats')).rows[0].stats.waiting.length, 0);
   assert.equal((await db.query('select count(*)::int n from office_links')).rows[0].n, 0);
@@ -538,3 +570,37 @@ assert.equal(receiptAmount('100','ریال'), null);
 assert.equal(receiptAmount('2,00','OMR'), null);
 assert.equal(verifiedCharge('مبلغ ۲٬۰۰۰ ریال عمان', '2000'), '2000');
 assert.equal(verifiedCharge('مبلغ ۲٬۰۰۰ ریال عمان', '2'), null);
+
+// Private attachment URLs must be resolved on each click for the exact case.
+{
+  const stored={request_id:'r',file_id:'wa-1',path:'wa/2026-12/12345678.bin',mime:'application/pdf',
+    kind:'document',origin:'whatsapp',attached_at:'2026-12-16',name:null};
+  let enabled=false,signatures=0;
+  const db={
+    from:()=>{const keys={};return {
+      select(){return this;},eq(k,v){keys[k]=v;return this;},
+      async maybeSingle(){return {data:Object.entries(keys).every(([k,v])=>stored[k]===v)?stored:null};}
+    };},
+    storage:{from:()=>({createSignedUrl:async(path,ttl,options)=>{
+      assert.equal(path,stored.path);
+      assert.match(options.download,/\.pdf$/);
+      assert.ok(ttl<=120);
+      return {data:{signedUrl:'https://example.org/download/'+(++signatures)}};
+    }})}
+  };
+  const files=route('lib/case-files',{'./supabase':{supabase:db}});
+  const api=route('app/api/office/files/route',{
+    '@/lib/auth-check':{verifyAdminAuth:async()=>({authorized:enabled})},
+    '@/lib/case-files':files,'@/lib/blacklist':{},'@/lib/whatsapp':{},'@/lib/supabase':{supabase:db}
+  });
+  const get=id=>api.GET(new Request('https://example.org/api/office/files?case='+id+'&file=wa-1'));
+  assert.equal((await get('r')).status,403);
+  enabled=true;
+  assert.equal((await get('other')).status,404);
+  assert.equal(signatures,0);
+  assert.equal((await get('r')).status,302);
+  assert.equal((await get('r')).headers.get('location'),'https://example.org/download/2');
+  stored.request_id='other';
+  assert.equal((await get('r')).status,404);
+  console.log('Private attachment downloads, case reassignment and expiring links passed');
+}

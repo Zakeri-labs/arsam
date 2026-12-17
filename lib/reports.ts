@@ -4,14 +4,15 @@ import type { CarTransaction, PaymentMethod } from './db-cars';
 // Only paid rows move money; pending rows are what customers still owe. A deposit is money held for the
 // customer, so it is reported on its own and never counted as income.
 
-export type ReportCategory = 'rent' | 'extraKm' | 'damage' | 'otherIncome' | 'depositIn' | 'depositRefund' | 'maintenance';
+export type ReportCategory = 'rent' | 'extraKm' | 'damage' | 'officePayment' | 'otherIncome' | 'depositIn' | 'depositRefund' | 'maintenance';
 
-export const REPORT_CATEGORIES: ReportCategory[] = ['rent', 'extraKm', 'damage', 'otherIncome', 'depositIn', 'depositRefund', 'maintenance'];
+export const REPORT_CATEGORIES: ReportCategory[] = ['rent', 'extraKm', 'damage', 'officePayment', 'otherIncome', 'depositIn', 'depositRefund', 'maintenance'];
 
 export const CATEGORY_LABELS: Record<ReportCategory, string> = {
   rent: 'درآمد اجاره',
   extraKm: 'کیلومتر اضافه',
   damage: 'حادثه / خسارت',
+  officePayment: 'دریافتی پرونده‌های دفتر',
   otherIncome: 'سایر درآمدها',
   depositIn: 'ودیعه‌ی دریافتی',
   depositRefund: 'عودت ودیعه',
@@ -25,7 +26,7 @@ export const METHOD_LABELS: Record<PaymentMethod, string> = {
   cash_mohammadi: 'نقد محمدی',
 };
 
-const INCOME: ReportCategory[] = ['rent', 'extraKm', 'damage', 'otherIncome'];
+const INCOME: ReportCategory[] = ['rent', 'extraKm', 'damage', 'officePayment', 'otherIncome'];
 const INCOMING_TYPES: CarTransaction['type'][] = ['rent_fee', 'deposit_in', 'other_income'];
 const METHODS: PaymentMethod[] = ['bank_reza', 'bank_mohammadi', 'cash_reza', 'cash_mohammadi'];
 
@@ -37,6 +38,7 @@ export function categoryOf(tx: Pick<CarTransaction, 'id' | 'type'>): ReportCateg
     case 'deposit_refund': return 'depositRefund';
     case 'maintenance_expense': return 'maintenance';
     default:
+      if (tx.id.startsWith('office-')) return 'officePayment';
       if (tx.id.startsWith('tx-xkm-')) return 'extraKm';
       if (tx.id.startsWith('tx-dmg-')) return 'damage';
       return 'otherIncome';

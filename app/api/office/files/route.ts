@@ -1,3 +1,4 @@
+import {caseFiles,describeFile} from '@/lib/case-files';
 import { verifyAdminAuth } from '@/lib/auth-check';
 import { supabase } from '@/lib/supabase';
 import { getBlacklistKeys, isBlacklisted } from '@/lib/blacklist';
@@ -38,4 +39,27 @@ export async function POST(request: Request) {
     return reply(503);
   }
   return reply(204);
+}
+
+export async function GET(req: Request) {
+  const auth=await verifyAdminAuth(['requests','customers']);
+  if (!auth.authorized) return new Response(null,{status:403});
+  const params=new URL(req.url).searchParams;
+  const id=params.get('case'),file=params.get('file');
+  if (!id || id.length>200) return new Response(null,{status:400});
+  if (!file) {
+    const files=(await caseFiles(id)).get(id) || [];
+    return Response.json(files,{headers:{'Cache-Control':'private, no-store'}});
+  }
+  const {data,error}=await supabase.from('office_case_files').select('*')
+    .eq('request_id',id).eq('file_id',file).maybeSingle();
+  if (error || !data) return new Response(null,{status:error?503:404});
+  const info=describeFile(data);
+  const preview=info.image && params.get('preview')==='1';
+  const signed=await supabase.storage.from(MEDIA_BUCKET).createSignedUrl(data.path,90,
+    preview ? {} : {download:info.name});
+  if (!signed.data?.signedUrl) return new Response(null,{status:503});
+  return new Response(null,{status:302,headers:{
+    Location:signed.data.signedUrl,'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',
+  }});
 }
