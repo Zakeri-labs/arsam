@@ -58,7 +58,14 @@ export async function templateStatus(options: Options) {
     const status = String(match.status).toLowerCase();
     if (status !== 'approved') return ['pending','rejected','paused','disabled'].includes(status) ? status : 'unknown';
     const content = match.components?.find((c: {type: string}) => c.type.toUpperCase() === 'BODY');
-    return content?.text?.includes('{{1}}') && !content.text.includes('{{2}}') ? 'approved' : 'parameters';
+    const variables = String(content?.text || '').match(/{{[^{}]+}}/g) || [];
+    if (variables.length!==1 || variables[0]!=='{{1}}') return 'parameters';
+    for (const part of match.components) {
+      if (part===content) continue;
+      if (part.type?.toUpperCase()==='HEADER' && part.format?.toUpperCase()!=='TEXT') return 'parameters';
+      if (String(part.text || '').includes('{{') || part.buttons?.some((b:{url?:string})=>b.url?.includes('{{'))) return 'parameters';
+    }
+    return 'approved';
   } catch {
     return 'network';
   }
@@ -72,7 +79,7 @@ export async function notifyManager(
   summary: string,
   batch?: { id: string; due: string }[],
   events?: string[],
-  testRevision?: number,
+  testRevision?: number | string,
 ) {
   const slot =
     kind === 'overdue' || events
@@ -111,12 +118,13 @@ export async function notifyManager(
         headers: { 'D360-API-KEY': key, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messaging_product: 'whatsapp',
+          recipient_type: 'individual',
           to: options.manager,
           type: 'template',
           template: {
             name: options.template,
-            language: { code: options.language },
-            components: [{ type: 'body', parameters: [{ type: 'text', text: summary }] }],
+            language: { policy: 'deterministic', code: options.language },
+            components: [{ type: 'body', parameters: [{ type: 'text', text: summary.replace(/\s+/g,' ').trim() }] }],
           },
         }),
       });
@@ -125,6 +133,11 @@ export async function notifyManager(
       if (sent.ok && typeof body?.messages?.[0]?.id === 'string') {
         id = body.messages[0].id;
         errorCode = null;
+      } else if (code === 100) {
+        // Retain only an allowlisted category. Provider diagnostics can contain personal data.
+        const detail = String(body.error.error_data?.details || '') + ' ' + String(body.error.message || '');
+        const field = ['language','recipient','parameter','template','permission','phone','component'].find(k=>detail.toLowerCase().includes(k));
+        errorCode = 'WA 100' + (field ? ' · ' + field : '');
       } else errorCode = Number.isInteger(code) ? 'WA ' + code : 'HTTP ' + sent.status;
     } catch {
       errorCode = 'network';
@@ -138,17 +151,33 @@ export async function notifyManager(
   return true;
 }
 
-export async function activateAlerts(options: Options, revision: number) {
+export async function activateAlerts(options: Options, revision: number, manual=false) {
   if (!options.pendingAlerts || options.alerts || !options.manager || !options.template) return;
-  const { data, error } = await supabase.from('office_notices')
-    .select('status').eq('slot', 'activation-' + revision).maybeSingle();
-  if (error) throw new Error('activation status');
+  const lookup = async (key:string) => {
+    const {data,error} = await supabase.from('office_notices')
+      .select('status,error_code,provider_id').eq('slot','activation-' + key).maybeSingle();
+    if (error) throw new Error('activation status');
+    return data;
+  };
+  let slot = String(revision);
+  let data = await lookup(slot);
+  // Retry only the prior rejected payload, never a send with uncertain delivery.
+  if (data?.status === 'failed' && data.error_code === 'WA 100' && !data.provider_id) {
+    slot += '-v2';
+    data = await lookup(slot);
+  }
+  // A successful test requested in Settings must also unlock the same revision.
+  // Never resend an accepted test, even if a delivery webhook is delayed.
+  if (data?.status==='failed' && data.error_code!=='network') {
+    slot += '-manual';
+    data = await lookup(slot);
+    if (!data && !manual) return;
+  }
   if (!data) {
     if (await templateStatus(options) !== 'approved') return;
     const current = await officeConfig();
     if (current.revision !== revision || !current.options.pendingAlerts) return;
-    await notifyManager(options, 'test', 'پیام آزمایشی دفتر ابوآرسام برای بررسی تحویل هشدارهای مدیر.', undefined, undefined, revision);
-    return;
+    return notifyManager(options, 'test', 'پیام آزمایشی دفتر ابوآرسام برای بررسی تحویل هشدارهای مدیر.', undefined, undefined, slot);
   }
   if (!['delivered', 'read'].includes(data.status)) return;
   const saved = await supabase.from('whatsapp_sync').update({

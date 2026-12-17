@@ -71,13 +71,58 @@ export function invoiceAdvance(input: string) {
   if (!input.trim() || /^[0۰٠]+([.٫][0۰٠]{1,3})?$/.test(input.trim())) return 0;
   return toBaisa(input) || null;
 }
-// Only suggest an invoice when the exact decimal value is present in the transcript.
-// Reject ambiguous separators instead of silently changing the order of magnitude.
+// Match complete numeric expressions. Never infer an exchange rate or convert
+// a different currency to OMR. Spoken numbers must be followed by a rial unit.
+const spoken: Record<string, number> = {
+  یک:1, یه:1, دو:2, سه:3, چهار:4, پنج:5, شش:6, هفت:7, هشت:8, نه:9,
+  ده:10, یازده:11, دوازده:12, سیزده:13, چهارده:14, پانزده:15, شانزده:16,
+  هفده:17, هجده:18, نوزده:19, بیست:20, سی:30, چهل:40, پنجاه:50, شصت:60,
+  هفتاد:70, هشتاد:80, نود:90, صد:100, یکصد:100, دویست:200, سیصد:300,
+  چهارصد:400, پانصد:500, ششصد:600, هفتصد:700, هشتصد:800, نهصد:900,
+};
+export function rialWords(text: string) {
+  const tokens = text.replace(/ي/g,'ی').replace(/ك/g,'ک').match(/\p{L}+|[0-9۰-۹٠-٩]+|[^\s]/gu) || [];
+  const values: number[] = [];
+  for (let i=1; i<tokens.length; i++) {
+    if (!['ریال','ریالی'].includes(tokens[i]) || ['ایران','ایرانی','قطر','قطری','سعودی','یمن'].includes(tokens[i+1])) continue;
+    let start=i;
+    while (start && (Object.hasOwn(spoken,tokens[start-1]) || ['هزار','و'].includes(tokens[start-1]))) start--;
+    const words=tokens.slice(start,i);
+    if (words[0]==='و') words.shift();
+    if (!words.length || /^(منفی|-|نیم|ممیز|میلیون|میلیارد|[0-9۰-۹٠-٩]+)$/.test(tokens[start-1] || '')) continue;
+    let total=0, block=0, last=1000, needNumber=true, valid=true;
+    for (const word of words) {
+      if (word==='و' && !needNumber) { needNumber=true; continue; }
+      if (word==='هزار' && !total && (!needNumber || !block)) {
+        total=(block || 1)*1000; block=0; last=1000; needNumber=false; continue;
+      }
+      const n=spoken[word];
+      if (!needNumber || !n || n>=last) { valid=false; break; }
+      block+=n;
+      last=n>=100 ? 100 : n>=20 ? 10 : 1;
+      needNumber=false;
+    }
+    if(valid && !needNumber && total+block>0) values.push(total+block);
+  }
+  return values;
+}
 export function verifiedCharge(transcript: string, suggested: string | null) {
-  if (!suggested || !toBaisa(suggested)) return null;
+  if (!suggested || !toBaisa(suggested) || /منفی|[-−]\s*[0-9۰-۹٠-٩]|تومان|دلار|درهم|ریال (ایران|قطر|سعود|یمن)|USD|IRR|AED|QAR|SAR/i.test(transcript.replace(/ي/g,'ی'))) return null;
+  const expected=toBaisa(suggested);
   const values: string[] = transcript.match(/[0-9۰-۹٠-٩]+(?:[.,٫٬][0-9۰-۹٠-٩]+)*/g) || [];
-  const match = values.find((value) => toBaisa(value) === toBaisa(suggested));
-  return match ? String(toBaisa(match) / 1000) : null;
+  const matched = values.some(value => receiptAmount(value,'OMR') === String(expected / 1000)) ||
+    rialWords(transcript).some(value => value * 1000 === expected);
+  return matched ? String(expected / 1000) : null;
+}
+
+export function receiptAmount(amount?: string | null, currency?: string | null) {
+  const unit = currency?.trim().replace(/ي/g,'ی').replace(/\s+/g,' ');
+  if (!unit || !/^(OMR|ریال عمانی?|ر\.\s?ع\.?|Omani rials?)$/i.test(unit)) return null;
+  let value = amount?.trim() || '';
+  if (/^[0-9۰-۹٠-٩]{1,3}([,٬][0-9۰-۹٠-٩]{3})+([.٫][0-9۰-۹٠-٩]{1,3})?$/.test(value))
+    value = value.replace(/[,٬]/g,'');
+  const baisa = toBaisa(value);
+  return baisa ? String(baisa/1000) : null;
 }
 export const money = (amount: number) =>
   (amount / 1000).toLocaleString('en-US', { maximumFractionDigits: 3 });

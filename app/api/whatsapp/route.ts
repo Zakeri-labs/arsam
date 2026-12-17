@@ -49,7 +49,9 @@ export async function GET(request: Request) {
       // Keep Postgres microseconds so adjacent messages are never skipped.
       before = { sentAt: beforeAt, id: beforeId };
     }
-    const page=await getThread(chat,before);
+    const focus=params.get('focus');
+    if (focus && (focus.length>200 || before)) return new Response(null,{status:400});
+    const page=await getThread(chat,before,focus);
     if(page.messages.length && (auth.user.role==='superadmin'||auth.user.allowedScreens.includes('requests'))){
       const {data,error}=await supabase.rpc('office_thread',{chat,mids:page.messages.map(m=>m.id)});
       if(!error && data)return NextResponse.json({...page,messages:page.messages.map(m=>({...m,office:data.items[m.id]})),cases:data.cases},{headers:{'Cache-Control':'no-store'}});

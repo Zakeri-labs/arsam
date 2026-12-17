@@ -32,6 +32,8 @@ export type Insight = {
     named: boolean;
     next?: string;
     review?: string;
+    reviewedAt?: string;
+    resolution?: 'unrelated' | 'confirmed';
     at?: string;
     worth?: Work['worth'];
   };
@@ -47,7 +49,9 @@ export function OfficeMessage({
   info,
   cases,
   reload,
+  receipt,
 }: {
+  receipt?: boolean;
   id: string;
   info: Insight;
   cases: Destination[];
@@ -77,6 +81,24 @@ export function OfficeMessage({
           failed: 'تحلیل ناموفق',
           done: 'بدون اتصال',
         }[info.status];
+  async function resolveReview() {
+    if (busy || !await confirmDialog({
+      title: info.id ? 'تأیید ارتباط با این پرونده' : 'بستن بررسی بدون اتصال',
+      message: info.id ? 'ارتباط پیام با همین پرونده تأیید شود؟' : 'این پیام به درخواست کاری مربوط نیست و بدون پرونده باقی بماند؟',
+      confirmText: 'تأیید بررسی',
+    })) return;
+    setBusy(true);
+    try {
+      const response=await fetch('/api/office',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action:'resolveReview',id,expected:info.id})});
+      if (!response.ok) throw Error();
+      reload();
+      window.dispatchEvent(new Event('office-changed'));
+      toast.success('نتیجهٔ بررسی ثبت شد');
+    } catch {
+      toast.error('وضعیت پیام تغییر کرده یا پیشنهاد مالی نیاز به تعیین پرونده دارد.');
+    } finally { setBusy(false); }
+  }
   async function assign() {
     if (!choice || busy) return;
     if (
@@ -133,7 +155,16 @@ export function OfficeMessage({
             ? 'نام مخاطب واتساپ موجود است'
             : 'شماره تماس'}
       </p>
-      {snapshot && (
+      {!info.manual && snapshot?.review && <div className="rounded-lg bg-amber-400/10 p-2 text-amber-100">
+        {snapshot.review === 'chronology' && <p>این پیام قبل از ایجاد پرونده ارسال شده است. ارتباط آن را بررسی کنید.</p>}
+        {!info.id && receipt ? <p>برای بررسی مالی، پروندهٔ رسید را تعیین کنید.</p> :
+        <button type="button" disabled={busy} className="py-1 font-bold underline" onClick={resolveReview}>
+          {info.id ? 'تأیید همین پرونده' : 'پیام غیرکاری است'}
+        </button>}
+      </div>}
+      {snapshot?.reviewedAt && <p>بررسی شد · {snapshot.resolution==='confirmed'?'ارتباط تأیید شد':'غیرکاری'} · {new Date(snapshot.reviewedAt).toLocaleString('fa-IR',{timeZone:'Asia/Muscat'})}</p>}
+      {info.status==='done' && !info.manual && !snapshot?.action && <p>جزئیات تصمیم اولیه برای این پیام قدیمی ثبت نشده است.</p>}
+      {snapshot?.action && (
         <div className="rounded-lg bg-black/20 p-2">
           <b>برداشت هنگام تحلیل</b>
           <p>

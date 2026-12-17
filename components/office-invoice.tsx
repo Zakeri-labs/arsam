@@ -100,7 +100,7 @@ export function Invoice({ row, total, paid, balance, busy, submit }: Props) {
   const proposal = quotes.length === 1 ? quotes[0].proposal : undefined;
   const [title, setTitle] = useState(invoice?.title || row.service_title);
   const [advance, setAdvance] = useState(invoice ? String(invoice.advance / 1000) : proposal?.advance || '');
-  const [terms, setTerms] = useState(invoice?.terms || proposal?.terms || '');
+  const [terms, setTerms] = useState(invoice?.terms ?? proposal?.terms ?? '');
   const [printing, setPrinting] = useState(false);
   const input = 'min-w-0 rounded-lg bg-[#101f34] p-3 text-white';
   const number = invoice ? 'AR-' + String(invoice.number).padStart(6, '0') : 'پیش‌نویس';

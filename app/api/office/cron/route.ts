@@ -1,3 +1,4 @@
+import { summarizeNext } from '@/lib/voice-summary';
 import { dailyPush } from '@/lib/office-push';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import { supabase } from '@/lib/supabase';
@@ -18,6 +19,7 @@ export async function GET(req: Request) {
       if (error) throw error;
     }
     const tasks = await Promise.allSettled([
+      process.env.VERCEL_ENV === 'production' ? summarizeNext() : undefined,
       digest(),
       dailyPush(),
       (async () => {

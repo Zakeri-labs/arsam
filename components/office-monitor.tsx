@@ -21,6 +21,7 @@ const labels: Record<string, string> = {
   delivered: 'تحویل شد',
   read: 'خوانده شد',
   failed: 'ناموفق',
+  'WA 100': 'واتساپ پارامتر ارسال را نپذیرفت (۱۰۰)',
   connector: 'کلید سرویس تنظیم نشده',
   network: 'خطای ارتباط، وضعیت تحویل نامشخص',
 };
@@ -127,10 +128,12 @@ export default function OfficeMonitor({
         );
       else
         toast.error(
-          res.status === 429
+          res.status === 422
+            ? 'تأیید قالب، زبان و متغیر پیام را در وضعیت سرویس بررسی کنید.'
+            : res.status === 429
             ? 'در هر دقیقه یک آزمایش مجاز است'
             : res.status === 409
-              ? 'اطلاعات تغییر کرده است. صفحه را تازه کنید.'
+              ? 'وضعیت تغییر کرده یا آزمایش قبلاً ثبت شده است. سوابق تحویل را بررسی کنید.'
               : 'عملیات انجام نشد. سوابق و تنظیمات را بررسی کنید.',
         );
     } catch {
@@ -145,7 +148,7 @@ export default function OfficeMonitor({
         <button
           type="button"
           className={button}
-          disabled={busy || dirty || !o.manager || !o.template}
+          disabled={busy || dirty || !o.manager || !o.template || data?.templateStatus !== 'approved'}
           onClick={() => act()}
         >
           ارسال پیام آزمایشی به مدیر

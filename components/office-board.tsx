@@ -1,5 +1,6 @@
 'use client';
 
+import { ReviewMessage } from './whatsapp-screen';
 import { useState, useEffect, useCallback } from 'react';
 import { Phone, ChevronDown, RotateCw, Plus, X, Clock } from 'lucide-react';
 import { toast } from 'sonner';
@@ -29,6 +30,7 @@ type Dashboard = {
   visitsPerHour: number;
   callsPerHour: number;
   rows: CaseRow[];
+  review?: {id:string;linked:boolean;chat_key:string;chat_phone:string;contact_name:string;sent_at:string;kind:string;from_me:boolean}[] | null;
   metrics: Metrics;
   capacity: number;
   idleHours: number;
@@ -456,6 +458,7 @@ export default function OfficeBoard({
 }) {
   const [data, setData] = useState<Dashboard>();
   const [failed, setFailed] = useState(false);
+  const [reviewId,setReviewId] = useState('');
   const [tab, setTab] = useState(invoices ? 'issued' : 'today');
   const [opened, setOpened] = useState('');
   const [limit, setLimit] = useState(25);
@@ -535,6 +538,19 @@ export default function OfficeBoard({
         </span>
         <span className="text-xs text-gold">{data.metrics.waiting.length} بی‌پاسخ</span>
       </div>
+      {!invoices && data.review === null && <p className="text-xs text-amber-200">دریافت پیام‌های نیازمند بررسی انجام نشد.</p>}
+      {!invoices && !!data.review?.length && <details className="rounded-xl border border-amber-200/20 p-3 text-xs">
+        <summary className="cursor-pointer text-amber-200">تعیین پرونده · {data.review.length} پیام نیازمند بررسی</summary>
+        {data.review.map(m=><div key={m.id} className="mt-2 border-t border-white/10">
+          <div className="flex flex-wrap items-center gap-3">
+            <button className="py-3 text-right" aria-expanded={reviewId===m.id} onClick={()=>setReviewId(reviewId===m.id?'':m.id)}>
+              {m.contact_name || m.chat_phone || m.chat_key} · {m.from_me?'دفتر':'مشتری'} · {new Date(m.sent_at).toLocaleString('fa-IR',{timeZone:'Asia/Muscat'})} · {m.linked?'بررسی زمان اتصال':'بدون پرونده'} · {reviewId===m.id?'بستن':'بررسی پیام'}
+            </button>
+            <button className="text-emerald-200" onClick={()=>onChat({name:m.contact_name||'',phone:m.chat_phone||m.chat_key})}>گفتگوی کامل</button>
+          </div>
+          {reviewId===m.id && <ReviewMessage chatKey={m.chat_key} id={m.id} />}
+        </div>)}
+      </details>}
       {!invoices && <Callbacks data={data} refresh={load} />}
       {invoices ? (
         <p className="text-xs">برای صدور صورتحساب جدید از «همه پرونده‌ها» پرونده را انتخاب کنید.</p>
