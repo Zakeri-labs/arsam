@@ -118,7 +118,7 @@ export function cleanMessage(raw: any): IncomingMessage | null {
 }
 
 /** Stores a batch; blacklisted numbers are dropped. Returns how many were kept. */
-export async function ingest(rawMessages: unknown[]): Promise<{ stored: number; skipped: number; ids: string[] }> {
+export async function ingest(rawMessages: unknown[], liveIds?: Set<string>): Promise<{ stored: number; skipped: number; ids: string[] }> {
   const blocked = await getBlacklistKeys({ strict: true }); // never ingest when the blacklist can't be read
   const rows = rawMessages.slice(0, MAX_BATCH).map(cleanMessage).filter((m): m is IncomingMessage => !!m && !blocked.has(m.chat_key));
   let ids: string[] = [];
@@ -129,7 +129,8 @@ export async function ingest(rawMessages: unknown[]): Promise<{ stored: number; 
     // so `stored` counts only the rows actually inserted.
     const { data, error } = await supabase
       .from('whatsapp_messages')
-      .upsert(rows, { onConflict: 'id', ignoreDuplicates: true })
+      .upsert(liveIds ? rows.map(row=>({...row,reply_live:!row.from_me && liveIds.has(row.id)})) : rows,
+        { onConflict: 'id', ignoreDuplicates: true })
       .select('id');
     if (error) throw error;
     ids = (data || []).map(r => r.id);

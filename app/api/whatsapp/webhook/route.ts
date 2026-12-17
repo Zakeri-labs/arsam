@@ -56,6 +56,9 @@ export async function POST(request: Request) {
         error_code: event.status === 'failed' && Number.isInteger(code) ? 'WA ' + code : null,
       }).eq('provider_id', event.id).in('status', allowed);
       if (error) console.warn('Notice status update failed');
+      const reply=await supabase.from('office_replies').update({state:event.status})
+        .eq('provider_id',event.id).in('state',allowed);
+      if (reply.error) console.warn('Reply status update failed');
     }
   });
   // delivery statuses and empty test calls: nothing to keep, but still a chance to
