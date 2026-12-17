@@ -148,12 +148,53 @@ export default function OfficeSettings() {
       </div>
       <label className="flex items-center gap-2 font-bold">
         <input type="checkbox" checked={o.alerts} onChange={(e) => update({ alerts: e.target.checked })} />
-        ارسال گزارش خصوصی واتساپ مدیر
+        فعال‌سازی واتساپ خصوصی مدیر
       </label>
       <p className="text-white/70">
         گزارش روزانه فقط شامل تعداد کارهاست. در صورت نیاز، یادآوری دوم شش ساعت بعد، حداکثر تا ساعت ۲۰ ارسال
         می‌شود. قالب تأییدشده باید یک متغیر متنی در بدنه داشته باشد.
       </p>
+      <fieldset disabled={!o.alerts} className="grid gap-3 rounded-xl bg-white/5 p-3 sm:grid-cols-2">
+        {(
+          [
+            ['dailyAlerts', 'گزارش روزانه'],
+            ['stageAlerts', 'شروع مرحله جاری'],
+            ['nearAlerts', 'نزدیک شدن مهلت'],
+            ['paymentAlerts', 'دریافت وجه تأییدشده امروز'],
+          ] as const
+        ).map(([key, label]) => (
+          <label key={key}>
+            <input type="checkbox" checked={o[key]} onChange={(e) => update({ [key]: e.target.checked })} />{' '}
+            {label}
+          </label>
+        ))}
+        <label>
+          چند روز قبل از مهلت؟
+          <input
+            className={style}
+            type="number"
+            min={1}
+            max={30}
+            value={o.leadDays}
+            onChange={(e) => update({ leadDays: Number(e.target.value) })}
+          />
+        </label>
+        <p>
+          هشدارهای رویداد در تمام ساعات فقط با نوع و تعداد موارد ارسال می‌شوند. فعال‌سازی می‌تواند رویدادهای
+          امروز و مهلت‌های نزدیک قبلی را هم شامل شود.
+        </p>
+      </fieldset>
+      <label className="block">
+        ظرفیت روزانه هر نفر برای پرونده‌های سررسیددار
+        <input
+          className={style}
+          type="number"
+          min={1}
+          max={500}
+          value={o.casesPerDay}
+          onChange={(e) => update({ casesPerDay: Number(e.target.value) })}
+        />
+      </label>
       <label className="flex items-center gap-2">
         <input
           type="checkbox"

@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 export default async function LanguageRequestPage({
   params
 }: {
-  params: Promise<{ lang: string }> | { lang: string };
+  params: Promise<{ lang: string }>;
 }) {
   const resolvedParams = await Promise.resolve(params);
   const lang = resolvedParams?.lang || 'fa';

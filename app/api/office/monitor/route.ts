@@ -21,8 +21,20 @@ export async function GET() {
       .limit(50),
   ]);
   if (history.error || failed.error) return new Response(null, { status: 503 });
+  const ids = (failed.data || []).filter((x) => x.stage === 'analysis').map((x) => x.id);
+  const reasons = ids.length
+    ? await supabase.from('whatsapp_messages').select('id,office_error').in('id', ids)
+    : null;
   return Response.json(
-    { usage: usage.data, history: history.data, failed: failed.data, count: failed.count },
+    {
+      usage: usage.data,
+      history: history.data,
+      failed: failed.data?.map((f) => ({
+        ...f,
+        reason: reasons?.data?.find((r) => r.id === f.id)?.office_error,
+      })),
+      count: failed.count,
+    },
     { headers: { 'Cache-Control': 'no-store' } },
   );
 }

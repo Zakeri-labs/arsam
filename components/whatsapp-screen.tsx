@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {OfficeMessage,closest,type Insight,type Destination} from './office-message';
+import {remaining, urgency} from '@/lib/office';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { ArrowRight, ArrowDown, FileText, Loader2, Phone, RefreshCw, Search } from 'lucide-react';
 import { documentKinds, documentLabels, type DocumentResult } from '@/lib/document-fields';
@@ -12,6 +14,7 @@ import BlacklistButton from '@/components/blacklist-button';
 // the office Windows PC (windows-agent/). Read-only; replies stay in WhatsApp.
 
 interface Conversation {
+  badge?:{title:string;due:string|null;worth:string};
   chatKey: string;
   phone: string;
   name: string | null;
@@ -23,6 +26,7 @@ interface Conversation {
 }
 
 interface Message {
+  office?:Insight;
   id: string;
   fromMe: boolean;
   sentAt: string;
@@ -199,7 +203,12 @@ async function fetchBatch(params: URLSearchParams, signal: AbortSignal) {
 type ThreadState = { items: Message[]; first: number; more: boolean };
 type Mode = 'initial' | 'older' | 'refresh';
 
-function Thread({ chat, onRead, readAt }: { chat: Pick<Conversation, 'chatKey'>; readAt?: string; onRead: (stamp: string) => void }) {
+function Thread({ chat, onRead, readAt, caseId }: { caseId?: string; chat: Pick<Conversation, 'chatKey'>; readAt?: string; onRead: (stamp: string) => void }) {
+  const [filter,setFilter]=useState('all');
+  const [priority,setPriority]=useState('all');
+  const [onlyCase,setOnlyCase]=useState(false);
+  const filtered = filter !== 'all' || priority !== 'all' || onlyCase;
+  const [cases,setCases]=useState<Destination[]>([]);
   const [thread, setThread] = useState<ThreadState | null>(null);
   const [failure, setFailure] = useState<Mode | null>(null);
   const [older, setOlder] = useState(false);
@@ -234,6 +243,7 @@ function Thread({ chat, onRead, readAt }: { chat: Pick<Conversation, 'chatKey'>;
           params.set('before_id', before.id);
         }
         const data = await fetchBatch(params, controller.signal);
+        if(data.cases&&!controller.signal.aborted)setCases(data.cases);
         const messages: Message[] = data.messages;
         more = data.hasMore;
         if (more && (!messages.length || messages[0].id === before?.id)) throw new Error('Invalid cursor');
@@ -289,13 +299,21 @@ function Thread({ chat, onRead, readAt }: { chat: Pick<Conversation, 'chatKey'>;
 
   const last = thread?.items.at(-1);
   useEffect(() => {
-    if (!atBottom || !visible || !last || last.fromMe) return;
+    if (filtered || !atBottom || !visible || !last || last.fromMe) return;
     const timer = setTimeout(() => onRead(last.sentAt), 350);
     return () => clearTimeout(timer);
-  }, [atBottom, visible, last?.sentAt, last?.fromMe, onRead]);
+  }, [filtered, atBottom, visible, last?.sentAt, last?.fromMe, onRead]);
 
   if (!thread) return failure ? <Retry onClick={() => load('initial')} /> : <Spinner />;
   if (!thread.items.length) return <p className="py-10 text-center text-xs text-white/50">پیامی برای نمایش نیست</p>;
+  const items = thread.items.filter(m => {
+    if (onlyCase && m.office?.id !== caseId) return false;
+    if (filter !== 'all' && m.kind !== filter) return false;
+    if (priority === 'all') return true;
+    if (priority === 'review') return (!m.office?.manual && !!m.office?.insight?.review) || m.office?.status === 'failed';
+    const due = closest(m.office);
+    return due && urgency(remaining(due)) === priority;
+  });
   const firstUnread = !atBottom && readAt
     ? thread.items.find(m => !m.fromMe && Date.parse(m.sentAt) > Date.parse(readAt))
     : undefined;
@@ -304,19 +322,32 @@ function Thread({ chat, onRead, readAt }: { chat: Pick<Conversation, 'chatKey'>;
     <div className="relative flex min-h-0 flex-1 flex-col">
       {failure && <Retry onClick={() => load(failure, thread)} />}
       {older && <div className="pointer-events-none absolute inset-x-0 top-0 z-10 bg-[#0b172a]/80"><Spinner /></div>}
-      <Virtuoso
+      <div className="flex flex-wrap gap-1 px-3 py-2 text-xs text-white">
+        <select className="rounded-lg bg-[#152642] p-2" aria-label="نوع پیام" value={filter} onChange={e=>setFilter(e.target.value)}>
+          {Object.entries({all:'همه پیام‌ها',text:'متن',voice:'ویس',image:'عکس',document:'سند',video:'ویدیو'}).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+        </select>
+        {thread.items.some(m=>m.office) && <>
+          <select className="rounded-lg bg-[#152642] p-2" aria-label="فوریت پیام" value={priority} onChange={e=>setPriority(e.target.value)}>
+            {Object.entries({all:'همه وضعیت‌ها',late:'گذشته',urgent:'فوری · تا ۳ روز',soon:'نزدیک · ۴ تا ۱۰ روز',normal:'بیش از ۱۰ روز',review:'نیازمند بررسی'}).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+          </select>
+          {caseId && <label className="flex items-center gap-1"><input type="checkbox" checked={onlyCase} onChange={e=>setOnlyCase(e.target.checked)} />فقط همین پرونده</label>}
+        </>}
+        {filtered && thread.more && <button type="button" disabled={older} onClick={()=>load('older',thread)}>بررسی پیام‌های قبلی</button>}
+      </div>
+      {!items.length&&<p className="text-center text-xs text-white">در پیام‌های بارگذاری‌شده موردی نیست.</p>}
+      <Virtuoso key={[filter, priority, onlyCase].join('-')}
         ref={list}
         className="min-h-0 flex-1"
         aria-label="پیام‌های گفتگو"
-        data={thread.items}
-        firstItemIndex={thread.first}
+        data={items}
+        firstItemIndex={filtered ? 0 : thread.first}
         initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
         alignToBottom
         followOutput="auto"
         atBottomStateChange={setAtBottom}
         atBottomThreshold={24}
         onScroll={event => {
-          if (event.currentTarget.scrollTop < 240 && thread.more && !failure && !older) void load('older', thread);
+          if (!filtered && event.currentTarget.scrollTop < 240 && thread.more && !failure && !older) void load('older', thread);
         }}
         increaseViewportBy={{ top: 350, bottom: 180 }}
         computeItemKey={(_, m) => m.id}
@@ -332,15 +363,16 @@ function Thread({ chat, onRead, readAt }: { chat: Pick<Conversation, 'chatKey'>;
             <div className={`flex ${m.fromMe ? 'justify-start' : 'justify-end'}`}>
               <div className={`max-w-[85%] rounded-2xl px-3 py-2 text-white ${m.fromMe ? 'bg-emerald-500/15' : 'bg-white/[0.06]'}`}>
                 <MessageBody m={m} />
+                {m.office&&<OfficeMessage id={m.id} info={m.office} cases={cases} reload={()=>{request.current?.abort();request.current=null;setThread(null);void load('initial')}}/>}
                 <p className="mt-1 text-[9.5px] text-white/50">{m.fromMe ? 'دفتر · ' : ''}{time(m.sentAt)}</p>
               </div>
             </div>
           </div>
         )}
       />
-      {!atBottom && <button type="button" aria-label="رفتن به آخرین پیام" onClick={() => list.current?.scrollToIndex({ index: 'LAST', align: 'end' })}
+      {!!items.length && !atBottom && <button type="button" aria-label="رفتن به آخرین پیام" onClick={() => list.current?.scrollToIndex({ index: 'LAST', align: 'end' })}
         className="absolute bottom-3 left-4 flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full bg-emerald-700 px-3 text-xs font-bold text-white shadow-lg">
-        <ArrowDown size={16} /> {unread && 'پیام جدید'}
+        <ArrowDown size={16} /> {!filtered && unread && 'پیام جدید'}
       </button>}
     </div>
   );
@@ -350,7 +382,7 @@ type ReadMap = Record<string, string>;
 
 // Looking up a case must not clear the inbox unread indicator.
 const keepUnread = () => {};
-export function CustomerThread({ chatKey, count }: { chatKey: string; count?: number }) {
+export function CustomerThread({ chatKey, count, caseId }: { caseId?: string; chatKey: string; count?: number }) {
   const [visible, setVisible] = useState(false);
   if (!chatKey) return null;
   return <div className="rounded-xl border border-emerald-400/20 bg-[#07111f]">
@@ -359,7 +391,7 @@ export function CustomerThread({ chatKey, count }: { chatKey: string; count?: nu
       {visible ? 'بستن گفتگو' : 'نمایش گفتگوی واتساپ مشتری'} {count ? ' · ' + count + ' پیام' : ''}
     </button>
     {visible && <div className="flex h-[45dvh] flex-col">
-      <Thread key={chatKey} chat={{ chatKey }} onRead={keepUnread} />
+      <Thread caseId={caseId} key={chatKey} chat={{ chatKey }} onRead={keepUnread} />
     </div>}
   </div>;
 }
@@ -482,7 +514,7 @@ export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlackl
           className="min-h-0 flex-1"
           aria-label="فهرست گفتگوها"
           data={chats}
-          fixedItemHeight={68}
+          fixedItemHeight={86}
           increaseViewportBy={270}
           endReached={() => { if (!failed && next.current) void load('more'); }}
           computeItemKey={(_, c) => c.chatKey}
@@ -493,7 +525,7 @@ export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlackl
                 type="button"
                 onClick={() => setOpen(c)}
                 aria-pressed={activeKey === c.chatKey}
-                className={`flex h-[68px] w-full items-center gap-3 border-b border-white/5 px-3 text-right hover:bg-white/5 ${activeKey === c.chatKey ? 'bg-gold/10' : ''}`}
+                className={`flex h-[86px] w-full items-center gap-3 border-b border-white/5 px-3 text-right hover:bg-white/5 ${activeKey === c.chatKey ? 'bg-gold/10' : ''}`}
               >
                 <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-gold/30 bg-gold/10 text-sm font-black text-gold">
                   {(c.name || '#').charAt(0)}
@@ -505,6 +537,9 @@ export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlackl
                     <span className={`shrink-0 text-[10px] ${unread ? 'text-emerald-300' : 'text-white/40'}`}>{time(c.lastAt)}</span>
                   </span>
                   <span className={`mt-0.5 block truncate text-[11px] ${unread ? 'font-bold text-white' : 'text-white/50'}`} dir="auto">{preview(c)}</span>
+                  {c.badge&&<span className={'block truncate text-[11px] '+(c.badge.due&&remaining(c.badge.due)<=3?'text-red-300':c.badge.worth==='high'?'text-gold':'text-emerald-200')}>
+                    {c.badge.title} {c.badge.due&&' · '+c.badge.due} {c.badge.worth==='high'?' · ارزش بالا':''}
+                  </span>}
                 </span>
               </button>
             );
@@ -532,7 +567,7 @@ export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlackl
       </div>
       {customer && <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-3 py-2 text-xs">
          {retryCases ? <button type="button" onClick={retryCases} className="text-gold">دریافت دوباره پرونده‌ها</button> :
-          <span className="text-white/70">{!requests ? 'در حال دریافت پرونده‌ها…' : customer.requests.length ? 'دارای سابقه · ' + customer.requests.length + ' درخواست' : 'بدون درخواست قبلی'}</span>}
+          <span className="text-white/70">{!requests ? 'در حال دریافت پرونده‌ها…' : customer.requests.length ? 'پرونده‌های ثبت‌شده · ' + customer.requests.length + ' درخواست' : 'بدون درخواست قبلی'}</span>}
         <button type="button" disabled={!requests} className="mr-auto rounded-lg bg-gold px-3 py-2 font-bold text-[#07111f]" onClick={() => onNew(customer)}>ثبت درخواست</button>
         {!!customer.requests.length && <select aria-label="باز کردن پرونده" value="" className="max-w-full min-w-0 rounded-lg bg-[#162944] p-2 text-white"
           onChange={e => {

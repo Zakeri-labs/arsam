@@ -33,3 +33,13 @@ Apply `supabase_migration_office_insights.sql` after the monitoring migration. I
 The 30-day OpenAI report starts with deployment. It counts recorded responses including retries and excludes unmetered failures. Usage records contain no prompt, transcript or customer identifier. Estimates use [GPT-Transcribe duration pricing](https://developers.openai.com/api/docs/models/gpt-transcribe) and [GPT-4.1 mini standard token pricing](https://developers.openai.com/api/docs/models/gpt-4.1-mini). Update rates in `lib/office-usage.ts` if prices change. The WhatsApp language selector supports an Arabic-only retry with Gulf terminology.
 
 For phone integration the general manager creates a key in office settings. Only the hash persists. A trusted adapter posts JSON to `/api/office/calls` with an Authorization Bearer token, an event value of `missed`, a unique provider event id in `id`, a phone number in `phone`, and an ISO timestamp with offset in `occurredAt`. Duplicate IDs are acknowledged without a second entry. Events preceding key activation are rejected. No phone connection is established by creating a key alone. Staff can log a missed call directly in the priority tab and mark it followed up. Number matching uses request records and highlights known high-value cases.
+
+## Message review and invoicing
+
+Apply `supabase_migration_office_walkthrough.sql` after the office, monitoring and insights migrations and before deploying the updated panel and cron. The migration is repeatable. It does not replay old messages. New analyses record changed fields alongside the proposed plan. Reassigning a message moves its attached media and proposal, preserving the previous plan and the transfer history. A posted ledger entry locks the source message.
+
+In a case, open the WhatsApp conversation and select the case filter to isolate its messages. Type and urgency filters combine across loaded pages. Load earlier messages to extend the results. Request attachments use the request creation date. Refresh links to renew temporary access to private media.
+
+Confirm a charge in the ledger before issuing an invoice. A quote can supply terms and an agreed advance. Confirm incoming funds separately against the bank statement. The print view uses the current ledger. Save a PDF when a dated copy is needed.
+
+The seven-day chart counts distinct open cases per due date in Muscat. Stage, upcoming deadline and confirmed payment alerts are individually opt-in and use the manager template. Claims persist across delivery failures. Review notification history before any manual follow-up.

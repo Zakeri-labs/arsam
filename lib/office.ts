@@ -15,6 +15,12 @@ export const optionsSchema = z
       .string()
       .regex(/^[a-z]{2}(_[A-Z]{2})?$/)
       .default('fa'),
+    dailyAlerts: z.boolean().default(true),
+    stageAlerts: z.boolean().default(false),
+    paymentAlerts: z.boolean().default(false),
+    nearAlerts: z.boolean().default(false),
+    leadDays: z.number().int().min(1).max(30).default(3),
+    casesPerDay: z.number().int().min(1).max(500).default(8),
     overdueAlerts: z.boolean().default(false),
     alerts: z.boolean().default(false),
     hour: z.number().int().min(0).max(23).default(8),
@@ -30,12 +36,16 @@ export const stepSchema = z
     title: z.string().trim().min(1).max(200),
     due: z.string().date().nullable(),
     done: z.boolean(),
+    start: z.string().date().optional(),
   })
   .strict();
 export const worthSchema = z.enum(['high', 'paid_service', 'free', 'unknown']);
 export const workSchema = z.object({
   next_action: z.string().max(500),
-  steps: z.array(stepSchema).max(20),
+  steps: z
+    .array(stepSchema)
+    .max(20)
+    .refine((steps) => steps.every((s) => !s.start || !s.due || s.start <= s.due)),
   worth: worthSchema,
 });
 export const labels = {
@@ -55,6 +65,10 @@ export function toBaisa(input: string) {
   const [whole, fraction = ''] = value.split('.');
   const amount = Number(whole) * 1000 + Number(fraction.padEnd(3, '0'));
   return amount <= 100000000000 ? amount : 0;
+}
+export function invoiceAdvance(input: string) {
+  if (!input.trim() || /^[0۰٠]+([.٫][0۰٠]{1,3})?$/.test(input.trim())) return 0;
+  return toBaisa(input) || null;
 }
 // Only suggest an invoice when the exact decimal value is present in the transcript.
 // Reject ambiguous separators instead of silently changing the order of magnitude.
@@ -77,7 +91,13 @@ export type Entry = {
   actor: string;
   source_id: string | null;
 };
-export type Proposal = { kind: 'charge' | 'payment'; amount: string; reference: string | null };
+export type Proposal = {
+  advance?: string | null;
+  terms?: string | null;
+  kind: 'charge' | 'payment';
+  amount: string;
+  reference: string | null;
+};
 export type Work = z.infer<typeof workSchema> & {
   summary: string;
   updated_at: string;
@@ -92,6 +112,13 @@ export type CaseRow = {
   service_title: string;
   created_at: string;
   queue_status: string | null;
+  office_invoice?: {
+    number: number;
+    title: string;
+    terms: string;
+    advance: number;
+    updated_at: string;
+  } | null;
   office_work: Work | null;
   office_ledger: Entry[];
   office_links: { message_id: string; proposal: Proposal | null; dismissed: boolean }[];
@@ -103,6 +130,20 @@ export type Metrics = {
   minutes: number | null;
   answered: number;
 };
+export function urgency(days: number | null) {
+  return days === null || days > 10 ? 'normal' : days < 0 ? 'late' : days <= 3 ? 'urgent' : 'soon';
+}
+export function dueWeek(rows: CaseRow[], capacity: number, now = Date.now()) {
+  return Array.from({ length: 7 }, (_, i) => {
+    const date = day(now + i * 86400000);
+    const cases = rows.filter(
+      (r) =>
+        !['completed', 'absent'].includes(r.queue_status || '') &&
+        r.office_work?.steps.some((s) => !s.done && s.due === date),
+    );
+    return { date, cases, staff: Math.ceil(cases.length / capacity) };
+  });
+}
 export function prioritize(rows: CaseRow[], waiting: Waiting[], idleHours: number, now = Date.now()) {
   const unanswered = new Map(waiting.map((w) => [w.key, w]));
   const open = new Set<string>();
@@ -125,7 +166,11 @@ export function prioritize(rows: CaseRow[], waiting: Waiting[], idleHours: numbe
       const balance = total - paid;
       const idle = !closed && now - Date.parse(w?.updated_at || row.created_at) >= idleHours * 3600000;
       const score =
-        (days === null ? 0 : days <= 0 ? 10000 - days : Math.max(0, 8 - days) * 200) +
+        (days === null
+          ? 0
+          : days <= 0
+            ? 10000 - days
+            : Math.max(0, 11 - days) * 200 + (days <= 3 ? 1000 : 0)) +
         (reply ? 500 : 0) +
         (idle ? 100 : 0) +
         (w?.worth === 'high' ? 80 : 0) +

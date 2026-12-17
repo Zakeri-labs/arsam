@@ -178,6 +178,7 @@ export default function AdminPage() {
 
   // Requests state
   const [requests, setRequests] = useState<ServiceRequest[] | null>(null);
+  const [officeView,setOfficeView]=useState('priority');
   const [requestsSearchQuery, setRequestsSearchQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState<'all' | 'web' | 'qms' | 'phone' | 'whatsapp'>('all');
   const [selectedCaseRequest, setSelectedCaseRequest] = useState<ServiceRequest | null>(null);
@@ -926,11 +927,17 @@ export default function AdminPage() {
 
           {isAllowed('requests') && (
             <button
+              className={'flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-right text-xs font-bold '+(activeScreen==='requests'&&officeView==='invoices'?'bg-gold text-[#0f1e37]':'text-white/70 hover:bg-white/5')}
+              onClick={()=>{setOfficeView('invoices');changeActiveScreen('requests')}}
+            ><FileText className="h-4.5 w-4.5" />صورتحساب‌های دفتر</button>
+          )}
+          {isAllowed('requests') && (
+            <button
               onClick={() => {
-                changeActiveScreen('requests');
+                setOfficeView('priority');changeActiveScreen('requests');
               }}
               className={`w-full flex items-center justify-between px-4 py-3 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
-                activeScreen === 'requests'
+                activeScreen === 'requests' && officeView!=='invoices'
                   ? 'bg-gold text-[#0f1e37] shadow-lg shadow-gold/15'
                   : 'text-white/70 hover:bg-white/5 hover:text-white'
               }`}
@@ -1218,17 +1225,19 @@ export default function AdminPage() {
     const tabStyle = 'flex min-h-11 items-center justify-center gap-2 rounded-xl px-2 py-2 text-xs font-bold text-white/70 hover:text-white focus-visible:outline-2 focus-visible:outline-white data-[state=active]:bg-gold data-[state=active]:text-[#0f1e37] sm:px-5 sm:text-sm';
 
     return (
-      <Tabs.Root defaultValue="priority" className="space-y-4 animate-fadeIn text-white" dir="rtl">
+      <Tabs.Root value={officeView} onValueChange={setOfficeView} className="space-y-4 animate-fadeIn text-white" dir="rtl">
         <Tabs.List aria-label="نمایش پرونده‌ها" className="grid grid-cols-2 gap-1 rounded-2xl border border-white/10 bg-[#0b172a] p-1 sm:flex sm:w-fit">
           <Tabs.Trigger value="priority" className={tabStyle}>
             اولویت تماس امروز
           </Tabs.Trigger>
+          <Tabs.Trigger value="invoices" className={tabStyle}>صورتحساب‌ها</Tabs.Trigger>
           <Tabs.Trigger value="requests" className={tabStyle}>
             <span>درخواست‌ها و تسک‌های ادامه‌دار</span>
             <span className="rounded-full border border-current px-2 text-xs tabular-nums">{filteredRequests.length}</span>
           </Tabs.Trigger>
         </Tabs.List>
-        <Tabs.Content value="priority" forceMount className="data-[state=inactive]:hidden">
+        <Tabs.Content value="invoices"><OfficeBoard invoices refreshRequests={fetchRequests}/></Tabs.Content>
+        <Tabs.Content value="priority">
           <OfficeBoard refreshRequests={fetchRequests} />
         </Tabs.Content>
         <Tabs.Content value="requests" className="space-y-4">

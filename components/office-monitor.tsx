@@ -10,6 +10,9 @@ const labels: Record<string, string> = {
   document: 'تحلیل مدرک',
   analysis: 'تحلیل گفتگو',
   daily: 'گزارش دفتر',
+  stage: 'شروع مرحله',
+  near: 'نزدیک شدن مهلت',
+  payment: 'دریافت وجه',
   overdue: 'هشدار مهلت',
   test: 'آزمایشی',
   sending: 'در حال ارسال',
@@ -21,7 +24,14 @@ const labels: Record<string, string> = {
   connector: 'کلید سرویس تنظیم نشده',
   network: 'خطای ارتباط، وضعیت تحویل نامشخص',
 };
-type Failure = { id: string; stage: string; suffix: string; expired: string; sent_at: string };
+type Failure = {
+  id: string;
+  stage: string;
+  suffix: string;
+  reason?: string;
+  expired: string;
+  sent_at: string;
+};
 type Report = {
   usage?:
     | {
@@ -171,7 +181,8 @@ export default function OfficeMonitor({
                 className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 py-2"
               >
                 <span>
-                  {labels[f.stage]} · شماره منتهی به {f.suffix} · {date(f.sent_at)}
+                  {labels[f.stage]} · شماره منتهی به {f.suffix} · {date(f.sent_at)}{' '}
+                  {f.reason && <bdi> · {f.reason}</bdi>}
                 </span>
                 <button type="button" className={button} disabled={busy || error} onClick={() => act(f)}>
                   تلاش مجدد
