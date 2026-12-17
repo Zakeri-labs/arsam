@@ -26,6 +26,16 @@ try {
       ('out','4','4',true,'2026-02-01','voice','reply'),
       ('in','5','5',false,'2026-03-01','voice','question');
   `);
+  await db.exec(read('voice_summary'));
+  await db.exec(read('voice_summary'));
+  await db.exec("update whatsapp_messages set voice_text='first' where id='old'");
+  await db.exec("update whatsapp_messages set voice_summary='brief', voice_summary_started=now() where id='old'");
+  await db.exec("update whatsapp_messages set voice_text='first' where id='old'");
+  assert.equal((await db.query("select voice_summary from whatsapp_messages where id='old'")).rows[0].voice_summary, 'brief');
+  await db.exec("update whatsapp_messages set voice_text='changed' where id='old'");
+  assert.deepEqual((await db.query("select voice_summary,voice_summary_started from whatsapp_messages where id='old'")).rows[0],
+    {voice_summary:null,voice_summary_started:null});
+  await db.exec("update whatsapp_messages set voice_text=null where id='old'");
   const first = await claim();
   assert.equal(first.object_path, 'question');
   const reply = await claim();
