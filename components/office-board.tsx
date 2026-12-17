@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { Phone, ChevronDown, RotateCw, Plus, X, Clock, FileText } from 'lucide-react';
+import { Phone, ChevronDown, RotateCw, Plus, X, Clock } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   workload,
@@ -17,10 +17,14 @@ import {
   type Proposal,
 } from '@/lib/office';
 import { confirmDialog } from './confirm-dialog';
+import { Invoice, Files, type Media } from './office-invoice';
+import { Plan, Week, tone } from './office-plan';
+import { day, urgency } from '@/lib/office';
 import { CustomerThread } from './whatsapp-screen';
 import { phoneKey } from '@/lib/phone-key';
 
 type Dashboard = {
+  casesPerDay: number;
   missed: MissedCall[];
   visitsPerHour: number;
   callsPerHour: number;
@@ -30,13 +34,13 @@ type Dashboard = {
   idleHours: number;
 };
 type Task = ReturnType<typeof prioritize>['tasks'][number];
-type Attachment = { id: string; name: string; url?: string; detail?: string };
+
 const input = 'min-w-0 rounded-lg border border-white/15 bg-[#07111f] px-3 py-2 text-xs text-white';
 const action = 'rounded-lg bg-gold px-3 py-2 font-bold text-[#07111f] disabled:opacity-40';
 const timing = (n: number | null) =>
   n === null ? 'بدون مهلت' : n < 0 ? Math.abs(n) + ' روز گذشته' : n === 0 ? 'امروز' : n + ' روز مانده';
 
-function Details({ task, refresh }: { task: Task; refresh: () => void }) {
+function Details({ task, refresh, invoices }: { invoices: boolean; task: Task; refresh: () => void }) {
   const { row, total, paid, balance } = task;
   const original = row.office_work;
   const [steps, setSteps] = useState(original?.steps || []);
@@ -47,10 +51,12 @@ function Details({ task, refresh }: { task: Task; refresh: () => void }) {
     amount: '',
     reference: '',
   });
-  const [files, setFiles] = useState<Attachment[] | null>(null);
+  const [files, setFiles] = useState<Media[] | null>(null);
+  const [version, reload] = useState(0);
   const [busy, setBusy] = useState(false);
   const [fileError, setFileError] = useState(false);
   useEffect(() => {
+    setFileError(false);
     const cancel = new AbortController();
     fetch('/api/office?case=' + encodeURIComponent(row.id), { signal: cancel.signal })
       .then(async (res) => {
@@ -61,7 +67,7 @@ function Details({ task, refresh }: { task: Task; refresh: () => void }) {
         if (!cancel.signal.aborted) setFileError(true);
       });
     return () => cancel.abort();
-  }, [row.id, row.office_links.length]);
+  }, [row.id, row.office_links.length, version]);
   async function submit(data: Record<string, unknown>) {
     setBusy(true);
     try {
@@ -72,7 +78,9 @@ function Details({ task, refresh }: { task: Task; refresh: () => void }) {
       });
       if (!response.ok) {
         toast.error(
-          response.status === 409
+          response.status === 422
+            ? 'جمع هزینه‌های تأییدشده و پیش‌پرداخت را بررسی کنید.'
+            : response.status === 409
             ? 'قبلاً ثبت شده یا مرجع تکراری است'
             : 'اطلاعات ثبت نشد. مقادیر را بررسی کنید.',
         );
@@ -118,90 +126,109 @@ function Details({ task, refresh }: { task: Task; refresh: () => void }) {
           <Phone size={15} /> <bdi>{row.phone}</bdi>
         </a>
       </div>
-      {original?.summary && <p className="break-words text-white/80">خلاصه خودکار · {original.summary}</p>}
-      <div className="flex flex-wrap gap-2">
-        <input
-          className={input + ' flex-1'}
-          value={next}
-          aria-label="اقدام بعدی"
-          placeholder="اقدام بعدی"
-          onChange={(e) => setNext(e.target.value)}
+      {invoices && (
+        <Invoice
+          key={row.office_invoice?.updated_at || 'draft'}
+          row={row}
+          total={total}
+          paid={paid}
+          balance={balance}
+          busy={busy}
+          submit={submit}
         />
-        <select
-          className={input}
-          aria-label="ارزش مالی"
-          value={worth}
-          onChange={(e) => setWorth(e.target.value as Work['worth'])}
-        >
-          {Object.entries(labels).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
-      </div>
-      {steps.map((step, i) => (
-        <div key={i} className="flex flex-wrap items-center gap-2">
-          <input
-            type="checkbox"
-            checked={step.done}
-            aria-label="انجام شد"
-            onChange={() => setSteps(steps.map((s, j) => (j === i ? { ...s, done: !s.done } : s)))}
-          />
+      )}
+      <details open={!invoices}>
+        <summary className="cursor-pointer text-gold">گردش کار و پیگیری</summary>
+        <Plan steps={steps} />
+        {original?.summary && <p className="break-words text-white/80">خلاصه خودکار · {original.summary}</p>}
+        <div className="flex flex-wrap gap-2">
           <input
             className={input + ' flex-1'}
-            value={step.title}
-            placeholder="مرحله"
-            aria-label="عنوان مرحله"
-            onChange={(e) => setSteps(steps.map((s, j) => (j === i ? { ...s, title: e.target.value } : s)))}
+            value={next}
+            aria-label="اقدام بعدی"
+            placeholder="اقدام بعدی"
+            onChange={(e) => setNext(e.target.value)}
           />
-          <input
-            className={input + ' [color-scheme:dark]'}
-            type="date"
-            aria-label="مهلت"
-            value={step.due || ''}
-            onChange={(e) =>
-              setSteps(steps.map((s, j) => (j === i ? { ...s, due: e.target.value || null } : s)))
-            }
-          />
-          {step.due && !step.done && (
-            <span className={remaining(step.due) <= 1 ? 'text-red-300' : ''}>
-              {timing(remaining(step.due))}
-            </span>
-          )}
-          <button aria-label="حذف مرحله" onClick={() => setSteps(steps.filter((_, j) => j !== i))}>
-            <X size={16} />
+          <select
+            className={input}
+            aria-label="ارزش مالی"
+            value={worth}
+            onChange={(e) => setWorth(e.target.value as Work['worth'])}
+          >
+            {Object.entries(labels).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </div>
+        {steps.map((step, i) => (
+          <div key={i} className="flex flex-wrap items-center gap-2">
+            <input
+              type="checkbox"
+              checked={step.done}
+              aria-label="انجام شد"
+              onChange={() => setSteps(steps.map((s, j) => (j === i ? { ...s, done: !s.done } : s)))}
+            />
+            <input
+              className={input + ' flex-1'}
+              value={step.title}
+              placeholder="مرحله"
+              aria-label="عنوان مرحله"
+              onChange={(e) => setSteps(steps.map((s, j) => (j === i ? { ...s, title: e.target.value } : s)))}
+            />
+            <label>
+              شروع{' '}
+              <input
+                className={input + ' [color-scheme:dark]'}
+                type="date"
+                value={step.start || ''}
+                max={step.due || undefined}
+                onChange={(e) =>
+                  setSteps(steps.map((s, j) => (j === i ? { ...s, start: e.target.value || undefined } : s)))
+                }
+              />
+            </label>
+            <span>مهلت</span>
+            <input
+              min={step.start}
+              className={input + ' [color-scheme:dark]'}
+              type="date"
+              aria-label="مهلت"
+              value={step.due || ''}
+              onChange={(e) =>
+                setSteps(steps.map((s, j) => (j === i ? { ...s, due: e.target.value || null } : s)))
+              }
+            />
+            {step.due && !step.done && (
+              <span className={tone[urgency(remaining(step.due))]}>{timing(remaining(step.due))}</span>
+            )}
+            <button aria-label="حذف مرحله" onClick={() => setSteps(steps.filter((_, j) => j !== i))}>
+              <X size={16} />
+            </button>
+          </div>
+        ))}
+        <div className="flex flex-wrap gap-3">
+          <button
+            className="flex items-center gap-1 text-gold"
+            disabled={steps.length >= 20}
+            onClick={() => setSteps([...steps, { title: '', done: false, due: null, start: day() }])}
+          >
+            <Plus size={15} />
+            مرحله جدید
+          </button>
+          <button
+            disabled={busy || steps.some((s) => !s.title.trim())}
+            className={action}
+            onClick={() => submit({ action: 'work', work: { steps, worth, next_action: next } })}
+          >
+            ذخیره پیگیری
           </button>
         </div>
-      ))}
-      <div className="flex flex-wrap gap-3">
-        <button
-          className="flex items-center gap-1 text-gold"
-          disabled={steps.length >= 20}
-          onClick={() => setSteps([...steps, { title: '', done: false, due: null }])}
-        >
-          <Plus size={15} />
-          مرحله جدید
-        </button>
-        <button
-          disabled={busy || steps.some((s) => !s.title.trim())}
-          className={action}
-          onClick={() => submit({ action: 'work', work: { steps, worth, next_action: next } })}
-        >
-          ذخیره پیگیری
-        </button>
-      </div>
-      <CustomerThread chatKey={phoneKey(row.phone)} />
+      </details>
+      <CustomerThread caseId={row.id} chatKey={phoneKey(row.phone)} />
       {fileError && <p>دریافت مدارک ناموفق بود</p>}
-      {files?.map((f) => (
-        <div className="break-words" key={f.id}>
-          <a className="inline-flex gap-1 text-gold" target="_blank" rel="noopener noreferrer" href={f.url}>
-            <FileText size={14} />
-            {f.name}
-          </a>{' '}
-          {f.detail}
-        </div>
-      ))}
+      <Files id={row.id} files={files || []} reload={() => reload((v) => v + 1)} />
       <div className="rounded-xl bg-black/20 p-3">
         <h4 className="font-bold">حساب پرونده · ریال عمان</h4>
         <div className="flex flex-wrap gap-4 py-2">
@@ -235,6 +262,8 @@ function Details({ task, refresh }: { task: Task; refresh: () => void }) {
               <span>
                 {p.kind === 'charge' ? 'پیشنهاد ویس مدیر' : 'پیشنهاد رسید'} · {p.amount} {p.reference}
               </span>
+              {p.advance && <span>پیش‌پرداخت توافقی {p.advance}</span>}
+              {p.terms && <span>{p.terms}</span>}
               <button onClick={() => setEntry({ ...p, source: link.message_id })}>بررسی و ثبت</button>
               <button disabled={busy} onClick={() => submit({ action: 'dismiss', source: link.message_id })}>
                 رد پیشنهاد
@@ -416,10 +445,16 @@ function Callbacks({ data, refresh }: { data: Dashboard; refresh: () => void }) 
   );
 }
 
-export default function OfficeBoard({ refreshRequests }: { refreshRequests: () => void }) {
+export default function OfficeBoard({
+  refreshRequests,
+  invoices = false,
+}: {
+  invoices?: boolean;
+  refreshRequests: () => void;
+}) {
   const [data, setData] = useState<Dashboard>();
   const [failed, setFailed] = useState(false);
-  const [tab, setTab] = useState('today');
+  const [tab, setTab] = useState(invoices ? 'issued' : 'today');
   const [opened, setOpened] = useState('');
   const [limit, setLimit] = useState(25);
   const [search, setSearch] = useState('');
@@ -438,7 +473,11 @@ export default function OfficeBoard({ refreshRequests }: { refreshRequests: () =
     const id = setInterval(() => {
       if (!document.hidden) void load();
     }, 60000);
-    return () => clearInterval(id);
+    window.addEventListener('office-changed', load);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('office-changed', load);
+    };
   }, [load]);
   if (failed)
     return (
@@ -448,13 +487,38 @@ export default function OfficeBoard({ refreshRequests }: { refreshRequests: () =
     );
   if (!data) return <p className="text-xs">در حال دریافت کارهای دفتر…</p>;
   const { tasks, unassigned } = prioritize(data.rows, data.metrics.waiting, data.idleHours);
+  const earliest = new Map<string, number>();
+  for (const r of data.rows) {
+    const k = phoneKey(r.phone);
+    earliest.set(k, Math.min(earliest.get(k) ?? Infinity, Date.parse(r.created_at)));
+  }
   const visible = tasks
-    .filter((t) => tab === 'all' || (tab === 'debt' ? t.balance > 0 : !t.closed))
-    .filter((t) => [t.row.name, t.row.phone, t.row.service_title].join(' ').includes(search));
+    .filter(
+      (t) =>
+        tab === 'all' ||
+        (tab === 'issued'
+          ? !!t.row.office_invoice ||
+            !!t.row.office_ledger.length ||
+            t.row.office_links.some((l) => !!l.proposal && !l.dismissed)
+          : tab === 'debt'
+            ? t.balance > 0
+            : !t.closed),
+    )
+    .filter((t) =>
+      [
+        t.row.name,
+        t.row.phone,
+        t.row.service_title,
+        t.row.office_invoice?.title,
+        t.row.office_invoice ? 'AR-' + String(t.row.office_invoice.number).padStart(6, '0') : '',
+      ]
+        .join(' ')
+        .includes(search),
+    );
   return (
     <section className="space-y-3 rounded-2xl border border-white/10 bg-[#0b172a] p-4 text-white">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="font-black">وضعیت پیگیری‌ها</h2>
+        <h2 className="font-black">{invoices ? 'صورتحساب‌های دفتر' : 'وضعیت پیگیری‌ها'}</h2>
         <button
           onClick={() => {
             void load();
@@ -465,18 +529,32 @@ export default function OfficeBoard({ refreshRequests }: { refreshRequests: () =
           <RotateCw size={15} />
         </button>
         <span className="text-xs text-red-200">
-          {tasks.filter((t) => t.days !== null && t.days <= 1).length} فوری
+          {tasks.filter((t) => t.days !== null && t.days <= 3).length} فوری
         </span>
         <span className="text-xs text-gold">{data.metrics.waiting.length} بی‌پاسخ</span>
       </div>
-      <Callbacks data={data} refresh={load} />
+      {!invoices && <Callbacks data={data} refresh={load} />}
+      {invoices ? (
+        <p className="text-xs">برای صدور صورتحساب جدید از «همه پرونده‌ها» پرونده را انتخاب کنید.</p>
+      ) : (
+        <div className="flex flex-wrap gap-3 text-xs">
+          <span className="text-red-300">قرمز · ۳ روز یا کمتر</span>
+          <span className="text-amber-300">۴ تا ۱۰ روز · نزدیک</span>
+          <span className="text-gold">طلایی · ارزش بالا</span>
+          <span className="text-emerald-300">سبز · وجه دریافت شده</span>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2 text-xs">
-        {Object.entries({
-          today: 'کارهای باز',
-          debt: 'مطالبات',
-          all: 'همه پرونده‌ها',
-          report: 'گزارش دفتر',
-        }).map(([id, title]) => (
+        {Object.entries(
+          invoices
+            ? { issued: 'صورتحساب و پیشنهاد', debt: 'مطالبات', all: 'همه پرونده‌ها' }
+            : {
+                today: 'کارهای باز',
+                debt: 'مطالبات',
+                all: 'همه پرونده‌ها',
+                report: 'گزارش دفتر',
+              },
+        ).map(([id, title]) => (
           <button
             key={id}
             className={tab === id ? action : 'rounded-lg bg-white/5 px-3 py-2'}
@@ -498,7 +576,20 @@ export default function OfficeBoard({ refreshRequests }: { refreshRequests: () =
         )}
       </div>
       {tab === 'report' ? (
-        <Report data={data} />
+        <>
+          <Week
+            rows={data.rows}
+            capacity={data.casesPerDay}
+            open={(id) => {
+              setSearch('');
+              setTab('all');
+              setLimit(data.rows.length);
+              setOpened(id);
+              setTimeout(() => document.getElementById('case-' + id)?.scrollIntoView({ block: 'start' }), 70);
+            }}
+          />
+          <Report data={data} />
+        </>
       ) : (
         <>
           {tab === 'today' && unassigned.length > 0 && (
@@ -515,17 +606,21 @@ export default function OfficeBoard({ refreshRequests }: { refreshRequests: () =
           )}
           {visible.length === 0 && <p className="text-xs text-white/60">پرونده‌ای یافت نشد.</p>}
           {visible.slice(0, limit).map((task) => {
-            const { row, days, balance, total, reply, idle } = task;
-            const red = days !== null && days <= 7;
+            const { row, days, balance, total, paid, reply, idle } = task;
+            const red = days !== null && days <= 3;
+            const known = (earliest.get(phoneKey(row.phone)) ?? Infinity) < Date.parse(row.created_at);
             const color = red
               ? '#fb5555'
-              : total > 0 && balance <= 0
+              : paid > 0
                 ? '#34d399'
                 : row.office_work?.worth === 'high'
                   ? '#dfb752'
-                  : '#64748b';
+                  : urgency(days) === 'soon'
+                    ? '#f5ab45'
+                    : '#64748b';
             return (
               <article
+                id={'case-' + row.id}
                 key={row.id}
                 className={
                   'rounded-xl border ' +
@@ -544,11 +639,27 @@ export default function OfficeBoard({ refreshRequests }: { refreshRequests: () =
                     onClick={() => setOpened(opened === row.id ? '' : row.id)}
                     className="grid min-w-0 flex-1 grid-cols-2 items-center gap-2 text-right text-xs md:grid-cols-4"
                   >
-                    <b className="truncate">{row.name}</b>
-                    <span className="break-words">{row.office_work?.next_action || row.service_title}</span>
+                    <b className="truncate">
+                      {row.name}
+                      <small className="block font-normal text-white/60">
+                        {known ? 'مشتری قدیمی' : 'مشتری تازه'}
+                      </small>
+                    </b>
+                    <span className="break-words">
+                      {invoices && row.office_invoice ? (
+                        <bdi>
+                          AR-{String(row.office_invoice.number).padStart(6, '0')} · {row.office_invoice.title}
+                        </bdi>
+                      ) : (
+                        row.service_title
+                      )}
+                      {!invoices && (
+                        <small className="block text-white/70">{row.office_work?.next_action}</small>
+                      )}
+                    </span>
                     <span
                       className="flex flex-wrap items-center gap-1"
-                      style={{ color: red ? '#fecaca' : '#d4dbe4' }}
+                      style={{ color: red ? '#fecaca' : urgency(days) === 'soon' ? '#ffc45b' : '' }}
                     >
                       <Clock
                         size={14}
@@ -557,15 +668,19 @@ export default function OfficeBoard({ refreshRequests }: { refreshRequests: () =
                       {timing(days)} {reply ? ' · بی‌پاسخ' : ''}
                       {idle ? ' · متوقف' : ''}
                     </span>
-                    <span
-                      className="break-words"
-                      style={{ color: balance > 0 ? '#dfb752' : total ? '#34d399' : 'white' }}
-                    >
-                      {balance > 0
-                        ? money(balance) + ' ریال مانده'
-                        : total
-                          ? 'تسویه شده'
-                          : labels[row.office_work?.worth || 'unknown']}{' '}
+                    <span className="break-words">
+                      <b className={row.office_work?.worth === 'high' ? 'text-gold' : ''}>
+                        {labels[row.office_work?.worth || 'unknown']}
+                      </b>
+                      {paid > 0 && (
+                        <small className="block text-emerald-300">
+                          {money(paid)} ریال رسیده ·{' '}
+                          {balance < 0 ? 'بستانکار' : balance === 0 ? 'تسویه شده' : 'پرداخت جزئی'}
+                        </small>
+                      )}
+                      {balance > 0 && (
+                        <small className="block text-amber-200">{money(balance)} ریال مانده</small>
+                      )}
                       <ChevronDown size={14} className="inline" />
                     </span>
                   </button>
@@ -579,6 +694,7 @@ export default function OfficeBoard({ refreshRequests }: { refreshRequests: () =
                 </div>
                 {opened === row.id && (
                   <Details
+                    invoices={invoices}
                     task={task}
                     refresh={() => {
                       void load();

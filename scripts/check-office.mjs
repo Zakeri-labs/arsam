@@ -8,7 +8,9 @@ import { createRequire } from 'node:module';
 const { PGlite } = createRequire(new URL('../node_modules/voice-check/index.cjs', import.meta.url))(
   '@electric-sql/pglite',
 );
-const db = new PGlite();
+const db = new PGlite(
+  process.env.OFFICE_TEST_DISK === '1' ? '.next/office-test-' + crypto.randomUUID() : undefined,
+);
 const require = createRequire(import.meta.url);
 function lib(name) {
   const result = {};
@@ -20,6 +22,38 @@ function lib(name) {
   );
   return result;
 }
+const { urgency, dueWeek } = lib('office');
+assert.deepEqual([null, -1, 0, 3, 4, 10, 11].map(urgency), [
+  'normal',
+  'late',
+  'urgent',
+  'urgent',
+  'soon',
+  'soon',
+  'normal',
+]);
+const dueRow = {
+  office_work: {
+    steps: [
+      { due: '2026-12-17', done: false },
+      { due: '2026-12-17', done: false },
+    ],
+  },
+};
+const forecast = dueWeek(
+  [dueRow, dueRow, { ...dueRow, queue_status: 'completed' }],
+  1,
+  Date.parse('2026-12-16T21:00:00Z'),
+);
+assert.equal(forecast[0].staff, 2);
+assert.equal(forecast[0].cases.length, 2);
+assert.equal(forecast[1].cases.length, 0);
+const { invoiceAdvance } = lib('office');
+assert.equal(invoiceAdvance('۰٫۰۰۰'), 0);
+assert.equal(invoiceAdvance('٢٠٠٫٥'), 200500);
+assert.equal(invoiceAdvance(''), 0);
+assert.equal(invoiceAdvance('-2'), null);
+assert.equal(invoiceAdvance('1.2345'), null);
 const { statedDeadline, verifiedCharge, toBaisa, prioritize, remaining } = lib('office');
 assert.equal(statedDeadline('تا ۱۹ دسامبر ۲۰۲۶ وقت دارم'), '2026-12-19');
 assert.equal(statedDeadline('تا ۳۱ فوریه ۲۰۲۶'), null);
@@ -267,6 +301,12 @@ try {
   await db.exec(
     "select office_activate(); insert into whatsapp_messages(id,chat_key,chat_phone,sent_at,kind) values ('new','91234567','96891234567',now(),'text'),('next','91234567','96891234567',now()+interval '1 second','image');update whatsapp_messages set media_path='photo.png',document_result='{}' where id='next'",
   );
+  const walkthrough = readFileSync(
+    new URL('../supabase_migration_office_walkthrough.sql', import.meta.url),
+    'utf8',
+  );
+  await db.exec(walkthrough);
+  await db.exec(walkthrough);
   const first = await claim();
   assert.equal(first.id, 'new');
   assert.equal(await claim(), undefined);
@@ -287,7 +327,18 @@ try {
   const next = await claim();
   assert.equal(next.id, 'next');
   await assert.rejects(finish(next.office_claim, { ...result, action: 'continue', requestId: 'bad' }));
-  await finish(next.office_claim, { ...result, action: 'continue', requestId: rid });
+  await db.query('select office_complete($1,$2)', [
+    next.office_claim,
+    JSON.stringify({ ...result, action: 'continue', requestId: rid, next: 'Visit' }),
+  ]);
+  const info = (await db.query("select office_thread('91234567',array['new','next']) as page")).rows[0].page;
+  assert.equal(info.items.next.insight.action, 'continue');
+  assert.deepEqual(info.items.next.insight.changes, {next_action: {before: 'Call', after: 'Visit'}});
+  assert.equal(info.items.new.previous, false);
+  assert.equal(info.items.next.previous, true);
+  const inbox=(await db.query("select office_inbox(array['91234567']) as summary")).rows[0].summary;
+  assert.equal(inbox['91234567'].title,'Visa');
+  assert.equal(inbox['91234567'].worth,'high');
   assert.equal((await db.query('select count(*)::int n from office_links')).rows[0].n, 2);
   assert.equal((await db.query('select office_metrics() as stats')).rows[0].stats.waiting.length, 1);
   const pay = () =>
@@ -356,6 +407,42 @@ try {
   assert.equal(await reserve(), 0);
   console.log('Retry stages, expiry, archive exclusion and duplicate alert protection passed');
   await db.exec("insert into phone_blacklist values('55555555')");
+  const event = async () =>
+    (await db.query("select office_event_claim('near',array['one','one'],'day1') n")).rows[0].n;
+  assert.equal(await event(), 1);
+  assert.equal(await event(), 0);
+  await db.exec('set role anon');
+  await assert.rejects(db.exec("select office_thread('91234567',array['new'])"));
+  await assert.rejects(db.exec('select * from office_invoice'));
+  await db.exec('reset role');
+  const assign = async (expected, target, title = 'case') =>
+    (await db.query("select office_assign('next',$1,$2,$3,'staff') id", [expected, target, title])).rows[0]
+      .id;
+  assert.equal(await assign(rid, 'not-a-case'), null);
+  const other = await assign(rid, null);
+  assert.ok(other);
+  assert.equal(await assign(rid, null), null);
+  assert.equal(await assign(other, rid), rid);
+  const thread = (await db.query("select office_thread('91234567',array['next']) as page")).rows[0].page;
+  const moves = thread.items.next.transfers;
+  assert.equal(moves.length, 2);
+  assert.equal(moves[0].from, 'Visa');
+  assert.equal(moves[0].created, true);
+  assert.equal(moves[1].to, 'Visa');
+  assert.equal(moves[1].from, moves[0].to);
+  assert.equal(thread.items.next.insight.changes.next_action.after, 'Visit');
+  await db.exec('update office_links set proposal=\'{"kind":"charge"}\' where message_id=\'next\'');
+  await db.query(
+    "insert into office_ledger(request_id,kind,baisa,reference,source_id,actor) values ($1,'charge',2000000,'CH1','next','manager')",
+    [rid],
+  );
+  assert.equal(await assign(rid, other), null);
+  await db.query("insert into office_invoice(request_id,title,actor) values($1,'service','staff')", [rid]);
+  assert.equal(Number((await db.query('select number from office_invoice')).rows[0].number), 1);
+  await assert.rejects(db.query("update office_invoice set advance=2000001 where request_id=$1", [rid]), {code:'23514'});
+  await assert.rejects(db.query("insert into office_invoice(request_id,title,actor) values($1,'empty','staff')", [other]), {code:'23514'});
+  await db.query("update office_invoice set advance=200000 where request_id=$1", [rid]);
+  console.log('Office timeline, assignment, invoice numbering, event locks and ledger guard passed');
   await pay();
   await assert.rejects(pay());
   await db.exec("insert into phone_blacklist values('91234567')");
