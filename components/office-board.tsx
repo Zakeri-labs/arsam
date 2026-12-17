@@ -446,9 +446,11 @@ function Callbacks({ data, refresh }: { data: Dashboard; refresh: () => void }) 
 }
 
 export default function OfficeBoard({
+  onChat,
   refreshRequests,
   invoices = false,
 }: {
+  onChat: (contact: {name:string;phone:string}) => void;
   invoices?: boolean;
   refreshRequests: () => void;
 }) {
@@ -684,6 +686,9 @@ export default function OfficeBoard({
                       <ChevronDown size={14} className="inline" />
                     </span>
                   </button>
+                  {phoneKey(row.phone) && <button type="button" aria-label={'چت با ' + row.name}
+                    onClick={() => onChat(row)}
+                    className="shrink-0 rounded-xl border border-emerald-400/25 px-3 py-2 text-xs font-bold text-emerald-200">چت</button>}
                   <a
                     aria-label={'تماس با ' + row.name}
                     className="rounded-xl bg-emerald-400/10 p-3 text-emerald-300"
