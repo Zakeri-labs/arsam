@@ -32,7 +32,23 @@ type Failure = {
   expired: string;
   sent_at: string;
 };
+const templateLabels: Record<string, string> = {
+  approved: 'تأییدشده با یک متغیر',
+  pending: 'در انتظار تأیید واتساپ',
+  rejected: 'رد شده',
+  disabled: 'غیرفعال',
+  paused: 'متوقف',
+  parameters: 'متن قالب باید یک متغیر شماره ۱ داشته باشد',
+  missing: 'قالب ذخیره‌شده در فهرست سرویس پیدا نشد',
+  language: 'زبان انتخابی با زبان قالب مطابقت ندارد',
+  unset: 'قالب انتخاب نشده',
+  unknown: 'وضعیت نامشخص',
+  connector: 'کلید سرویس تنظیم نشده',
+  network: 'ارتباط با سرویس برقرار نشد',
+};
 type Report = {
+  templateStatus: string;
+  lastCall: string | null;
   usage?:
     | {
         stage: string;
@@ -148,6 +164,8 @@ export default function OfficeMonitor({
       )}
       {data && (
         <>
+          <p>قالب ذخیره‌شده مدیر · {templateLabels[data.templateStatus] || data.templateStatus}</p>
+          <p>آخرین تماس بی‌پاسخ خودکار · {data.lastCall ? date(data.lastCall) : 'هنوز تماسی دریافت نشده است'}</p>
           <h4 className="font-bold text-gold">مصرف OpenAI در ۳۰ روز اخیر</h4>
           {data.usage ? (
             <div className="space-y-1">
