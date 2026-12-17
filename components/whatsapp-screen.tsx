@@ -8,6 +8,7 @@ import { ArrowRight, ArrowDown, FileText, Loader2, Phone, RefreshCw, Search } fr
 import { documentKinds, documentLabels, type DocumentResult } from '@/lib/document-fields';
 import { phoneKey } from '@/lib/phone-key';
 import { customerDirectory, type CaseSummary, type Contact } from '@/lib/customer-cases';
+import VoiceTranscript from './voice-transcript';
 import BlacklistButton from '@/components/blacklist-button';
 
 // Office WhatsApp inbox: one continuing file per customer, filled by the agent on
@@ -180,10 +181,7 @@ function MessageBody({ m, result, transcribe }: {
       {m.voiceState && !(m.voiceState === 'archive' && transcript) &&
         <VoiceProgress key={m.id + m.voiceState} message={m} result={result} transcribe={transcribe} />}
       {m.kind === 'voice' && transcript && (
-        <div className="border-t border-white/10 pt-2">
-          <span className="text-[11px] font-bold text-emerald-300">متن خودکار ویس</span>
-          <p dir="auto" className="whitespace-pre-wrap break-words text-[13px] leading-6">{transcript}</p>
-        </div>
+        <VoiceTranscript key={m.id} id={m.id} text={transcript} />
       )}
       {media && (m.kind === 'image' || m.kind === 'sticker') && (
         // eslint-disable-next-line @next/next/no-img-element
