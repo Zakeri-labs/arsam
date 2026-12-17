@@ -62,10 +62,12 @@ export function OfficeMessage({
   const worth = info.worth || (!info.manual && snapshot?.worth);
   const status = info.id
     ? info.manual
-      ? 'اتصال دستی'
+      ? 'به‌صورت دستی در پرونده ثبت شد'
       : snapshot?.action === 'new'
-        ? 'پرونده جدید'
-        : 'ثبت در پرونده'
+        ? 'پرونده جدید به‌صورت خودکار ایجاد شد'
+        : snapshot?.action === 'continue'
+          ? 'به‌صورت خودکار در پرونده ثبت شد'
+          : 'در پرونده ثبت شد'
     : snapshot?.review
       ? 'نیازمند تعیین پرونده'
       : {
@@ -113,6 +115,7 @@ export function OfficeMessage({
   return (
     <details className="mt-2 border-t border-white/10 pt-1 text-[11px] leading-6">
       <summary className="cursor-pointer break-words text-emerald-200">
+        {info.id && <span aria-hidden="true">✅ </span>}
         {status} {info.title && ' · ' + info.title}
         {days !== null && (
           <span className={tone[urgency(days)]}>
