@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { getBlacklistKeys, isBlacklisted } from './blacklist';
+import { phoneKey } from './phone-key';
 import { officeConfig } from './office-analysis';
 import { day, prioritize, type Options, type CaseRow, type Metrics } from './office';
 
@@ -10,12 +11,14 @@ export async function officeData() {
     supabase.rpc('office_metrics'),
   ]);
   if (stats.error) throw new Error('metrics');
+  const metrics = stats.data as Metrics;
+  const waiting = new Map(metrics.waiting.map(w => [w.key, w.since]));
   const rows: CaseRow[] = [];
   for (let offset = 0; ; offset += 250) {
     const { data, error } = await supabase
       .from('requests')
       .select(
-        'id,name,phone,service_title,created_at,source,queue_status,reply_stage,office_invoice(number,title,terms,advance,updated_at),office_work(steps,summary,worth,next_action,editor,updated_at),office_ledger(kind,baisa,reference,source_id,actor,created_at),office_links(message_id,proposal,dismissed)',
+        'id,name,phone,service_title,created_at,source,queue_status,reply_stage,office_invoice(number,title,terms,advance,updated_at),office_work(steps,summary,worth,next_action,editor,edited,updated_at),office_ledger(kind,baisa,reference,source_id,actor,created_at),office_links(message_id,proposal,dismissed,whatsapp_messages(chat_key,from_me,sent_at))',
       )
       .order('created_at', { ascending: false })
       .order('id')
@@ -24,15 +27,25 @@ export async function officeData() {
     for (const r of data) {
       if (isBlacklisted(blocked, r.phone)) continue;
       const work = Array.isArray(r.office_work) ? r.office_work[0] : r.office_work;
+      const key = phoneKey(r.phone);
+      const since = waiting.get(key);
+      let waitingSince: string | undefined;
+      const links = r.office_links.map(({ whatsapp_messages, ...link }) => {
+        const m = Array.isArray(whatsapp_messages) ? whatsapp_messages[0] : whatsapp_messages;
+        if (since && m?.chat_key === key && m.from_me === false && Date.parse(m.sent_at) >= Date.parse(since))
+          waitingSince = since;
+        return link;
+      });
       rows.push({
         ...r,
+        office_links: links,
+        waitingSince,
         office_invoice: Array.isArray(r.office_invoice) ? r.office_invoice[0] : r.office_invoice,
         office_work: work ?? null,
       } as CaseRow);
     }
     if (data.length < 250) break;
   }
-  const metrics = stats.data as Metrics;
   return { rows, metrics, options: config.options };
 }
 
@@ -256,7 +269,7 @@ export async function digest() {
       urgent +
       '، بی‌پاسخ ' +
       count +
-      '، بدون پرونده ' +
+      '، بدون اتصال مشخص به پرونده ' +
       unassigned.length +
       '، متوقف ' +
       stalled +

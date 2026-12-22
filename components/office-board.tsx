@@ -48,6 +48,7 @@ function Details({ task, refresh, invoices }: { invoices: boolean; task: Task; r
   const { row, total, paid, balance } = task;
   const original = row.office_work;
   const [steps, setSteps] = useState(original?.steps || []);
+  const [workFailed, setWorkFailed] = useState(false);
   const [next, setNext] = useState(original?.next_action || '');
   const [worth, setWorth] = useState<Work['worth']>(original?.worth || 'unknown');
   const [entry, setEntry] = useState<Proposal & { source?: string; paymentMethod?: string }>({
@@ -74,6 +75,7 @@ function Details({ task, refresh, invoices }: { invoices: boolean; task: Task; r
   }, [row.id, row.office_links.length, version]);
   async function submit(data: Record<string, unknown>) {
     setBusy(true);
+    if (data.action === 'work') setWorkFailed(false);
     try {
       const response = await fetch('/api/office', {
         method: 'POST',
@@ -81,6 +83,7 @@ function Details({ task, refresh, invoices }: { invoices: boolean; task: Task; r
         body: JSON.stringify({ ...data, id: row.id }),
       });
       if (!response.ok) {
+        if (data.action === 'work') setWorkFailed(true);
         toast.error(
           response.status === 422
             ? 'جمع هزینه‌های تأییدشده و پیش‌پرداخت را بررسی کنید.'
@@ -95,6 +98,7 @@ function Details({ task, refresh, invoices }: { invoices: boolean; task: Task; r
       refresh();
       toast.success(data.action==='ledger' && data.kind==='payment' ? 'وصول وجه در پرونده و حسابداری ثبت شد' : 'ثبت شد');
     } catch {
+      if (data.action === 'work') setWorkFailed(true);
       toast.error('خطای ارتباط با سرور');
     } finally {
       setBusy(false);
@@ -143,8 +147,9 @@ function Details({ task, refresh, invoices }: { invoices: boolean; task: Task; r
         />
       )}
       {!invoices && row.reply_stage && <CaseStage key={row.id+row.reply_stage} id={row.id} stage={row.reply_stage} refresh={refresh} />}
-      <details open={!invoices}>
+      <details open={!invoices || task.needsDecision}>
         <summary className="cursor-pointer text-gold">گردش کار و پیگیری</summary>
+        {task.needsDecision && <p className="text-sm text-white/85">برای تعیین تکلیف، اقدام بعدی یا مراحل کار را تأیید و ذخیره کنید.</p>}
         <Plan steps={steps} />
         {original?.summary && <p className="break-words text-white/80">خلاصه خودکار · {original.summary}</p>}
         <div className="flex flex-wrap gap-2">
@@ -228,8 +233,9 @@ function Details({ task, refresh, invoices }: { invoices: boolean; task: Task; r
             className={action}
             onClick={() => submit({ action: 'work', work: { steps, worth, next_action: next } })}
           >
-            ذخیره پیگیری
+            {workFailed ? 'تلاش دوباره' : next.trim() || steps.length ? 'تأیید و ذخیره برنامه' : 'ذخیره بدون برنامه'}
           </button>
+          {workFailed && <p role="alert">ذخیره تأیید نشد. اطلاعات را بررسی و دوباره تلاش کنید.</p>}
         </div>
       </details>
       <CustomerThread caseId={row.id} chatKey={phoneKey(row.phone)} />
@@ -494,7 +500,7 @@ export default function OfficeBoard({
       window.removeEventListener('office-changed', load);
     };
   }, [load]);
-  if (failed)
+  if (failed && !data)
     return (
       <button className="text-xs text-gold" onClick={load}>
         خطای دریافت کارهای دفتر · تلاش مجدد
@@ -530,6 +536,9 @@ export default function OfficeBoard({
         .join(' ')
         .includes(search),
     );
+  const pending = visible.filter(t => t.needsDecision).length;
+  const unanswered = new Set(visible.filter(t => t.reply).map(t => phoneKey(t.row.phone))).size;
+  const unmatched = unassigned.filter(w => [w.name, w.phone].join(' ').includes(search));
   return (
     <section className="space-y-3 rounded-2xl border border-white/10 bg-[#0b172a] p-4 text-white">
       <div className="flex flex-wrap items-center gap-3">
@@ -543,14 +552,20 @@ export default function OfficeBoard({
         >
           <RotateCw size={15} />
         </button>
-        <span className="text-xs text-red-200">
-          {tasks.filter((t) => t.days !== null && t.days <= 3).length} فوری
-        </span>
-        <span className="text-xs text-gold">{data.metrics.waiting.length} بی‌پاسخ</span>
+        {failed && <button className="text-sm text-amber-200" onClick={load}>
+          اطلاعات به‌روز نیست · تلاش مجدد
+        </button>}
+        {tab !== 'report' && <>
+          <span className={pending ? 'text-sm text-red-300' : 'text-sm text-white/70'}>{pending.toLocaleString('fa-IR')} نیازمند تصمیم</span>
+          <span className="text-sm text-amber-300">
+            {visible.filter(t => t.days !== null && t.days <= 3).length.toLocaleString('fa-IR')} فوری
+          </span>
+          <span className="text-sm text-gold">{unanswered.toLocaleString('fa-IR')} مخاطب بی‌پاسخ</span>
+        </>}
       </div>
       {!invoices && data.review === null && <p className="text-xs text-amber-200">دریافت پیام‌های نیازمند بررسی انجام نشد.</p>}
       {!invoices && !!data.review?.length && <details className="rounded-xl border border-amber-200/20 p-3 text-xs">
-        <summary className="cursor-pointer text-amber-200">تعیین پرونده · {data.review.length} پیام نیازمند بررسی</summary>
+        <summary className="cursor-pointer text-red-300">تعیین پرونده · {data.review.length} پیام نیازمند بررسی</summary>
         {data.review.map(m=><div key={m.id} className="mt-2 border-t border-white/10">
           <div className="flex flex-wrap items-center gap-3">
             <button className="py-3 text-right" aria-expanded={reviewId===m.id} onClick={()=>setReviewId(reviewId===m.id?'':m.id)}>
@@ -566,8 +581,8 @@ export default function OfficeBoard({
         <p className="text-xs">برای صدور صورتحساب جدید از «همه پرونده‌ها» پرونده را انتخاب کنید.</p>
       ) : (
         <div className="flex flex-wrap gap-3 text-xs">
-          <span className="text-red-300">قرمز · ۳ روز یا کمتر</span>
-          <span className="text-amber-300">۴ تا ۱۰ روز · نزدیک</span>
+          <span className="text-white/75">قرمز · نیازمند تصمیم</span>
+          <span className="text-amber-300">موعد نزدیک یا گذشته</span>
           <span className="text-gold">طلایی · ارزش بالا</span>
           <span className="text-emerald-300">سبز · وجه دریافت شده</span>
         </div>
@@ -620,10 +635,10 @@ export default function OfficeBoard({
         </>
       ) : (
         <>
-          {tab === 'today' && unassigned.length > 0 && (
+          {tab === 'today' && unmatched.length > 0 && (
             <details className="text-xs text-amber-200">
-              <summary className="cursor-pointer py-2">بی‌پاسخ بدون پرونده باز ({unassigned.length})</summary>
-              {unassigned.map((w) => (
+              <summary className="cursor-pointer py-2">بی‌پاسخ بدون اتصال مشخص به پرونده ({unmatched.length})</summary>
+              {unmatched.map((w) => (
                 <a className="flex gap-2 py-2" href={'tel:' + w.phone.replace(/[^0-9+]/g, '')} key={w.key}>
                   <Phone size={14} />
                   {w.name || w.phone} ·{' '}
@@ -635,32 +650,10 @@ export default function OfficeBoard({
           {visible.length === 0 && <p className="text-xs text-white/60">پرونده‌ای یافت نشد.</p>}
           {visible.slice(0, limit).map((task) => {
             const { row, days, balance, total, paid, reply, idle } = task;
-            const red = days !== null && days <= 3;
             const known = (earliest.get(phoneKey(row.phone)) ?? Infinity) < Date.parse(row.created_at);
-            const color = red
-              ? '#fb5555'
-              : paid > 0
-                ? '#34d399'
-                : row.office_work?.worth === 'high'
-                  ? '#dfb752'
-                  : urgency(days) === 'soon'
-                    ? '#f5ab45'
-                    : '#64748b';
+            const color = paid > 0 ? '#34d399' : row.office_work?.worth === 'high' ? '#dfb752' : '#64748b';
             return (
-              <article
-                id={'case-' + row.id}
-                key={row.id}
-                className={
-                  'rounded-xl border ' +
-                  (days !== null && days < 0 && opened !== row.id ? 'overdue-office' : '')
-                }
-                style={{
-                  borderColor: color,
-                  background: red
-                    ? 'rgba(200,40,40,' + Math.min(0.36, 0.08 + (7 - days) * 0.035) + ')'
-                    : '#0f1e37',
-                }}
-              >
+              <article id={'case-' + row.id} key={row.id} className="rounded-xl border bg-[#0f1e37]" style={{ borderColor: color }}>
                 <div className="flex items-center gap-2 p-3">
                   <button
                     aria-expanded={opened === row.id}
@@ -685,15 +678,18 @@ export default function OfficeBoard({
                         <small className="block text-white/70">{row.office_work?.next_action}</small>
                       )}
                     </span>
-                    <span
-                      className="flex flex-wrap items-center gap-1"
-                      style={{ color: red ? '#fecaca' : urgency(days) === 'soon' ? '#ffc45b' : '' }}
-                    >
-                      <Clock
-                        size={14}
-                        className={days !== null && days < 0 ? 'motion-safe:animate-bounce' : ''}
-                      />
-                      {timing(days)} {reply ? ' · بی‌پاسخ' : ''}
+                    <span className="flex flex-wrap items-center gap-1">
+                      {task.needsDecision && (
+                        <span className="flex w-full items-center gap-1 text-sm font-bold text-red-300">
+                          <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-red-400" />
+                          نیازمند تصمیم
+                        </span>
+                      )}
+                      <span className={'inline-flex items-center gap-1 ' + tone[urgency(days)]}>
+                        <Clock size={14} />
+                        {timing(days)}
+                      </span>
+                      {reply ? ' · بی‌پاسخ' : ''}
                       {idle ? ' · متوقف' : ''}
                     </span>
                     <span className="break-words">

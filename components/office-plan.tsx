@@ -4,8 +4,8 @@ import { dueWeek, remaining, urgency, type Work, type CaseRow } from '@/lib/offi
 export const tone = {
   normal: 'text-slate-300',
   soon: 'text-amber-300',
-  urgent: 'text-red-300',
-  late: 'text-red-400',
+  urgent: 'text-amber-300',
+  late: 'text-orange-300',
 };
 export function Plan({ steps }: { steps: Work['steps'] }) {
   const current = steps.findIndex((s) => !s.done);
