@@ -648,7 +648,7 @@ export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlackl
                     <span className={`shrink-0 text-[10px] ${unread ? 'text-emerald-300' : 'text-white/40'}`}>{time(c.lastAt)}</span>
                   </span>
                   <span className={`mt-0.5 block truncate text-[11px] ${unread ? 'font-bold text-white' : 'text-white/50'}`} dir="auto">{preview(c)}</span>
-                  {c.badge&&<span className={'block truncate text-[11px] '+(c.badge.due&&remaining(c.badge.due)<=3?'text-red-300':c.badge.worth==='high'?'text-gold':'text-emerald-200')}>
+                  {c.badge&&<span className={'block truncate text-[11px] '+(c.badge.due&&remaining(c.badge.due)<=3?'text-amber-300':c.badge.worth==='high'?'text-gold':'text-emerald-200')}>
                     {c.badge.title} {c.badge.due&&' · '+c.badge.due} {c.badge.worth==='high'?' · ارزش بالا':''}
                   </span>}
                 </span>
