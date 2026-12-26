@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export const documentKinds = {
   passport: 'گذرنامه', residence: 'کارت اقامت', visa: 'ویزا', receipt: 'رسید پرداخت',
-  contract: 'قرارداد', registration: 'ثبت شرکت', correspondence: 'مکاتبه یا اسکرین‌شات',
+  invoice: 'فاکتور', contract: 'قرارداد', registration: 'ثبت شرکت', correspondence: 'مکاتبه یا اسکرین‌شات',
   other: 'سایر تصاویر و مدارک', unreadable: 'ناخوانا',
 };
 
