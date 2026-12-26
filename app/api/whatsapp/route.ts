@@ -30,7 +30,7 @@ export async function GET(request: Request) {
         return NextResponse.json({ items, hasMore: items.length > 0 && page < 10000 && page * limit < Number(data[0]?.total ?? 0) });
       }
       const list=await listConversations(params.get('q')||'',page);
-      if(list.items.length && auth.user.allowedScreens.includes('requests')){
+      if(list.items.length && (auth.user.role === 'superadmin' || auth.user.allowedScreens.includes('requests'))){
         const {data}=await supabase.rpc('office_inbox',{keys_in:list.items.map(i=>i.chatKey)});
         if(data)return NextResponse.json({...list,items:list.items.map(i=>({...i,badge:data[i.chatKey]}))},{headers:{'Cache-Control':'no-store'}});
       }

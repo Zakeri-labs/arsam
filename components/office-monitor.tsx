@@ -72,7 +72,9 @@ const button = 'rounded-lg border border-gold/50 text-gold px-3 py-2 disabled:op
 export default function OfficeMonitor({
   config,
   dirty,
+  alertsOnly=false,
 }: {
+  alertsOnly?:boolean;
   config: { options: Options; revision: number };
   dirty: boolean;
 }) {
@@ -168,6 +170,7 @@ export default function OfficeMonitor({
       {data && (
         <>
           <p>قالب ذخیره‌شده مدیر · {templateLabels[data.templateStatus] || data.templateStatus}</p>
+          {!alertsOnly&&<>
           <p>آخرین تماس بی‌پاسخ خودکار · {data.lastCall ? date(data.lastCall) : 'هنوز تماسی دریافت نشده است'}</p>
           <h4 className="font-bold text-gold">مصرف OpenAI در ۳۰ روز اخیر</h4>
           {data.usage ? (
@@ -211,6 +214,7 @@ export default function OfficeMonitor({
               </div>
             ))}
           </div>
+          </>}
           <h4 className="font-bold">سوابق ارسال واتساپ مدیر · ۵۰ مورد آخر</h4>
           <div className="max-h-64 overflow-auto">
             {!data.history.length && !error && 'هنوز پیامی ثبت نشده است.'}

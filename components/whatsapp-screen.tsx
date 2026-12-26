@@ -1,10 +1,11 @@
 'use client';
+import { Bell, Pin } from 'lucide-react';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {OfficeMessage,closest,type Insight,type Destination} from './office-message';
+import {OfficeMessage,Deadline,messageSubject,closest,type Insight,type Destination} from './office-message';
 import {remaining, urgency, receiptAmount} from '@/lib/office';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
-import { ArrowRight, ArrowDown, FileText, Loader2, Phone, RefreshCw, Search } from 'lucide-react';
+import { ArrowRight, ArrowDown, FileText, Loader2, Phone, RefreshCw, Search, Sparkles } from 'lucide-react';
 import { documentKinds, documentLabels, type DocumentResult } from '@/lib/document-fields';
 import { phoneKey } from '@/lib/phone-key';
 import { customerDirectory, type CaseSummary, type Contact } from '@/lib/customer-cases';
@@ -16,7 +17,7 @@ import BlacklistButton from '@/components/blacklist-button';
 // the office Windows PC (windows-agent/). Read-only; replies stay in WhatsApp.
 
 interface Conversation {
-  badge?:{title:string;due:string|null;worth:string};
+  badge?:{title:string;due:string|null;latestInbound?:boolean};
   chatKey: string;
   phone: string;
   name: string | null;
@@ -139,7 +140,7 @@ function DocumentReview({ message }: { message: Message }) {
       ))}
     </dl>
     <p className="text-[11px] text-amber-200">{doc.kind === 'receipt'
-      ? 'وصول وجه را جداگانه بررسی کنید. پرداختی ثبت نشده است.'
+      ? 'وضعیت ثبت واریز را در پرونده ببینید.'
       : 'اطلاعات را با اصل مدرک تطبیق دهید.'}</p>
   </div>;
 }
@@ -248,10 +249,10 @@ async function fetchBatch(params: URLSearchParams, signal: AbortSignal) {
 type ThreadState = { items: Message[]; first: number; more: boolean };
 type Mode = 'initial' | 'older' | 'refresh';
 
-function Thread({ onLatest, focus, chat, onRead, readAt, caseId, openCase }: { onLatest?:(last?:Message)=>void; focus?:string; openCase?: (id: string) => void; caseId?: string; chat: Pick<Conversation, 'chatKey'>; readAt?: string; onRead: (stamp: string) => void }) {
+function Thread({ scoped, onLatest, focus, chat, onRead, readAt, caseId, openCase }: { scoped?: boolean; onLatest?:(last?:Message)=>void; focus?:string; openCase?: (id: string) => void; caseId?: string; chat: Pick<Conversation, 'chatKey'>; readAt?: string; onRead: (stamp: string) => void }) {
   const [filter,setFilter]=useState('all');
   const [priority,setPriority]=useState('all');
-  const [onlyCase,setOnlyCase]=useState(false);
+  const [onlyCase,setOnlyCase]=useState(!!scoped);
   const filtered = filter !== 'all' || priority !== 'all' || onlyCase;
   const [cases,setCases]=useState<Destination[]>([]);
   const [archives, setArchives] = useState<Map<string, ArchiveResult>>(() => new Map());
@@ -373,6 +374,8 @@ function Thread({ onLatest, focus, chat, onRead, readAt, caseId, openCase }: { o
 
   if (!thread) return failure ? <Retry onClick={() => load('initial')} /> : <Spinner />;
   if (!thread.items.length) return <p className="py-10 text-center text-xs text-white/50">پیامی برای نمایش نیست</p>;
+  const inbound = openCase && thread.items.findLast(m => !m.fromMe)?.office;
+  const subject = inbound && messageSubject(inbound);
   const items = thread.items.filter(m => {
     if (onlyCase && m.office?.id !== caseId) return false;
     if (filter !== 'all' && m.kind !== filter) return false;
@@ -387,6 +390,15 @@ function Thread({ onLatest, focus, chat, onRead, readAt, caseId, openCase }: { o
   const unread = firstUnread || (!readAt && last && !last.fromMe);
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
+      {inbound && subject && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-sky-300/15 bg-sky-400/5 px-3 py-2 text-xs">
+          <span className="flex min-w-0 items-center gap-1.5 font-bold text-sky-200">
+            <Sparkles size={14} className="shrink-0" aria-hidden />
+            <span className="sr-only">آخرین پیام مشتری</span><span className="truncate" title={subject}>{subject}</span>
+          </span>
+          <Deadline due={closest(inbound)} />
+        </div>
+      )}
       {failure && <Retry onClick={() => load(failure, thread)} />}
       {older && <div className="pointer-events-none absolute inset-x-0 top-0 z-10 bg-[#0b172a]/80"><Spinner /></div>}
       <div className="flex flex-wrap gap-1 px-3 py-2 text-xs text-white">
@@ -394,15 +406,20 @@ function Thread({ onLatest, focus, chat, onRead, readAt, caseId, openCase }: { o
         <select className="rounded-lg bg-[#152642] p-2" aria-label="نوع پیام" value={filter} onChange={e=>setFilter(e.target.value)}>
           {Object.entries({all:'همه پیام‌ها',text:'متن',voice:'ویس',image:'عکس',document:'سند',video:'ویدیو'}).map(([k,v])=><option key={k} value={k}>{v}</option>)}
         </select>
-        {thread.items.some(m=>m.office) && <>
-          <select className="rounded-lg bg-[#152642] p-2" aria-label="فوریت پیام" value={priority} onChange={e=>setPriority(e.target.value)}>
+        {(scoped || thread.items.some(m=>m.office)) && <>
+          {scoped && <div className="flex w-full flex-wrap gap-1">
+            {['همین پرونده','نیازمند بررسی','تمام گفتگوها'].map((title,i)=>
+              <button type="button" key={title} className="rounded-lg px-2 py-1 text-white/70 aria-pressed:bg-gold/15 aria-pressed:text-gold"
+                aria-pressed={i===(onlyCase?0:priority==='review'?1:2)} onClick={()=>{setOnlyCase(i===0);setPriority(i===1?'review':'all');setFilter('all')}}>{title}</button>)}
+          </div>}
+          {!scoped && <select className="rounded-lg bg-[#152642] p-2" aria-label="فوریت پیام" value={priority} onChange={e=>setPriority(e.target.value)}>
             {Object.entries({all:'همه وضعیت‌ها',late:'گذشته',urgent:'فوری · تا ۳ روز',soon:'نزدیک · ۴ تا ۱۰ روز',normal:'بیش از ۱۰ روز',review:'نیازمند بررسی'}).map(([k,v])=><option key={k} value={k}>{v}</option>)}
-          </select>
-          {caseId && <label className="flex items-center gap-1"><input type="checkbox" checked={onlyCase} onChange={e=>setOnlyCase(e.target.checked)} />فقط همین پرونده</label>}
+          </select>}
+          {!scoped && caseId && <label className="flex items-center gap-1"><input type="checkbox" checked={onlyCase} onChange={e=>setOnlyCase(e.target.checked)} />فقط همین پرونده</label>}
         </>}
         {filtered && thread.more && <button type="button" disabled={older} onClick={()=>load('older',thread)}>بررسی پیام‌های قبلی</button>}
       </div>
-      {!items.length&&<p className="text-center text-xs text-white">در پیام‌های بارگذاری‌شده موردی نیست.</p>}
+      {!items.length&&<p className="text-center text-xs text-white">{onlyCase ? 'در این بخش از گفتگو پیامی برای این پرونده نیست' : 'در پیام‌های بارگذاری‌شده موردی نیست'}.</p>}
       <Virtuoso key={[filter, priority, onlyCase].join('-')}
         ref={list}
         className="min-h-0 flex-1"
@@ -430,14 +447,10 @@ function Thread({ onLatest, focus, chat, onRead, readAt, caseId, openCase }: { o
             )}
             <div className={`flex ${m.fromMe ? 'justify-start' : 'justify-end'}`}>
               <div className={`max-w-[85%] rounded-2xl px-3 py-2 text-white ${m.fromMe ? 'bg-emerald-500/15' : 'bg-white/[0.06]'}`}>
-                {openCase && m.office?.id && <button type="button"
-                  className="mb-1 max-w-full truncate rounded-lg bg-emerald-400/10 px-2 py-1 text-xs font-bold text-emerald-200"
-                  onClick={() => openCase(m.office!.id!)}>
-                  مشاهده پرونده · {m.office.title}
-                </button>}
+                 {scoped && <p className={'mb-1 text-[11px] font-bold ' + (m.fromMe ? 'text-gold' : 'text-emerald-300')}>{m.fromMe ? 'دفتر' : 'مشتری'}</p>}
                 <MessageBody m={m} result={archives.get(m.id)} transcribe={transcribe} />
-                {m.office&&<OfficeMessage receipt={m.documentResult?.kind==='receipt'} id={m.id} info={m.office} cases={cases} reload={()=>{request.current?.abort();request.current=null;setThread(null);void load('initial')}}/>}
-                <p className="mt-1 text-[9.5px] text-white/50">{m.fromMe ? 'دفتر · ' : ''}{time(m.sentAt)}</p>
+                {m.office&&<OfficeMessage inHistory={scoped && onlyCase} openCase={openCase} receipt={m.documentResult?.kind==='receipt'} id={m.id} info={m.office} cases={cases} reload={()=>{request.current?.abort();request.current=null;setThread(null);void load('initial')}}/>}
+                <p className="mt-1 text-[9.5px] text-white/50">{m.fromMe && !scoped ? 'دفتر · ' : ''}{time(m.sentAt)}</p>
               </div>
             </div>
           </div>
@@ -460,6 +473,12 @@ export function ReviewMessage({chatKey,id}:{chatKey:string;id:string}) {
     <Thread focus={id} key={id} chat={{chatKey}} onRead={keepUnread} />
   </div>;
 }
+export function CaseHistory({ chatKey, caseId }: { chatKey: string; caseId: string }) {
+  return chatKey
+    ? <Thread scoped caseId={caseId} key={caseId} chat={{ chatKey }} onRead={keepUnread} />
+    : <p className="p-4 text-white/60">شمارهٔ واتس‌اپ موجود نیست.</p>;
+}
+
 export function CustomerThread({ chatKey, count, caseId }: { caseId?: string; chatKey: string; count?: number }) {
   const [visible, setVisible] = useState(false);
   if (!chatKey) return null;
@@ -474,7 +493,8 @@ export function CustomerThread({ chatKey, count, caseId }: { caseId?: string; ch
   </div>;
 }
 
-export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlacklistChange, requests, onCase, onNew, retryCases, initialChat, refreshCases }: {
+export default function WhatsAppScreen<T extends CaseSummary>({ openAlerts, reader, onBlacklistChange, requests, onCase, onNew, retryCases, initialChat, refreshCases }: {
+  openAlerts?:()=>void;
   initialChat?: Contact;
   refreshCases: () => void;
   retryCases?: () => void;
@@ -601,7 +621,7 @@ export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlackl
             onChange={e => setQuery(e.target.value)}
             placeholder="جستجوی نام یا شماره..."
             aria-label="جستجوی نام یا شماره"
-            className="min-h-11 w-full rounded-xl border border-white/10 bg-[#07111f] py-2 pr-9 pl-3 text-[12px] text-white placeholder:text-white/30 focus:border-gold/50 focus:outline-none"
+            className="min-h-11 w-full rounded-xl border border-white/10 bg-[#07111f] py-2 pr-9 pl-3 text-[12px] text-white placeholder:text-white/30 focus:border-gold/50 focus-visible:outline-2 focus-visible:outline-gold"
           />
         </div>
         <button type="button" onClick={loadChats} title="بارگذاری دوباره" aria-label="بارگذاری دوباره" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/10 text-white/60 hover:bg-white/5">
@@ -612,6 +632,11 @@ export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlackl
         <p className="pt-2">{failed}</p>
         <Retry onClick={() => load(failedMode.current)} />
       </div>}
+      {openAlerts&&!search&&<button type="button" onClick={openAlerts} className="flex items-center gap-3 border-b border-gold/25 bg-gold/10 px-4 py-3 text-right">
+        <span className="grid size-9 place-items-center rounded-full bg-gold text-[#07111f]"><Bell size={17}/></span>
+        <span className="flex-1 text-xs font-bold text-white">هشدارهای من<small className="mt-1 block font-normal text-emerald-300">مهلت‌ها و پیگیری امروز · فقط مدیر</small></span>
+        <Pin size={15} className="text-gold"/>
+      </button>}
       {!visibleChats.length ? (loading ? <Spinner /> : !failed &&
         <p className="px-4 py-10 text-center text-xs text-white/50">{search ? 'نتیجه‌ای پیدا نشد' : 'هنوز پیامی از واتس‌اپ نرسیده است.'}</p>
       ) : (
@@ -637,14 +662,20 @@ export default function WhatsAppScreen<T extends CaseSummary>({ reader, onBlackl
                   {unread && <span className="absolute bottom-0 left-0 h-3 w-3 rounded-full bg-emerald-400 ring-2 ring-[#0b172a]"><span className="sr-only">پیام خوانده‌نشده</span></span>}
                 </span>
                 <span className="min-w-0 flex-1">
+                  {c.badge?.title && (
+                    <span className="mb-1 flex items-center gap-1 text-[10.5px]">
+                      <Sparkles size={12} className="shrink-0 text-sky-300" aria-hidden />
+                      <span className="truncate font-bold text-sky-200" title={c.badge.title}>
+                        {!c.badge.latestInbound && 'پرونده · '}{c.badge.title}
+                      </span>
+                      <span className="mr-auto shrink-0"><Deadline compact due={c.badge.due} /></span>
+                    </span>
+                  )}
                   <span className="flex items-center justify-between gap-2">
                     <span className="truncate text-[12.5px] font-extrabold text-white">{c.name || <bdo dir="ltr">{c.phone}</bdo>}</span>
                     <span className={`shrink-0 text-[10px] ${unread ? 'text-emerald-300' : 'text-white/40'}`}>{time(c.lastAt)}</span>
                   </span>
                   <span className={`mt-0.5 block truncate text-[11px] ${unread ? 'font-bold text-white' : 'text-white/50'}`} dir="auto">{preview(c)}</span>
-                  {c.badge&&<span className={'block truncate text-[11px] '+(c.badge.due&&remaining(c.badge.due)<=3?'text-red-300':c.badge.worth==='high'?'text-gold':'text-emerald-200')}>
-                    {c.badge.title} {c.badge.due&&' · '+c.badge.due} {c.badge.worth==='high'?' · ارزش بالا':''}
-                  </span>}
                 </span>
               </button>
             );

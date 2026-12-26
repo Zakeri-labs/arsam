@@ -10,7 +10,7 @@ import type { Options } from '@/lib/office';
 type Config = { since: string | null; options: Options; revision: number };
 const style = 'mt-1 block w-full min-w-0 rounded-lg border border-white/15 bg-[#07111f] p-2 text-white';
 
-export default function OfficeSettings() {
+export default function OfficeSettings({alertsOnly=false}:{alertsOnly?:boolean}={}) {
   const [dirty, setDirty] = useState(false);
   const [config, setConfig] = useState<Config>();
   const [error, setError] = useState(false);
@@ -89,6 +89,16 @@ export default function OfficeSettings() {
       disabled={busy}
       className="min-w-0 space-y-4 rounded-2xl border border-white/10 bg-[#0b172a] p-4 text-xs leading-6"
     >
+      {alertsOnly ? <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-black text-gold">واتساپ خصوصی مدیر</h3>
+          <span className={'rounded-full border border-current/30 px-3 '+(o.alerts?'text-emerald-300':'text-amber-200')}>
+            {dirty?'ذخیره نشده':o.alerts?'ارسال فعال':o.pendingAlerts?'در انتظار تأیید قالب و تحویل آزمایش':'ارسال خاموش'}
+          </span>
+        </div>
+        <p className="text-white/70">فقط تعداد و نوع هشدار به شماره مدیر ارسال می‌شود. مشتری پیامی دریافت نمی‌کند.</p>
+        <p className="text-white/60">برای دسترسی سریع در برنامه واتساپ، گفتگوی دفتر را روی گوشی خود سنجاق کنید.</p>
+      </div> : <>
       <h3 className="font-black text-gold">پیگیری و گزارش دفتر</h3>
       <label className="flex items-center gap-2 font-bold">
         <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
@@ -146,6 +156,7 @@ export default function OfficeSettings() {
           />
         </label>
       </div>
+      </>}
       <label className="flex items-center gap-2 font-bold">
         <input type="checkbox" checked={o.alerts} onChange={(e) => update({ alerts: e.target.checked, pendingAlerts: false })} />
         فعال‌سازی فوری واتساپ خصوصی مدیر
@@ -159,18 +170,23 @@ export default function OfficeSettings() {
         گزارش روزانه فقط شامل تعداد کارهاست. در صورت نیاز، یادآوری دوم شش ساعت بعد، حداکثر تا ساعت ۲۰ ارسال
         می‌شود. قالب تأییدشده باید یک متغیر متنی در بدنه داشته باشد.
       </p>
-      <fieldset disabled={!o.alerts && !o.pendingAlerts} className="grid gap-3 rounded-xl bg-white/5 p-3 sm:grid-cols-2">
+      <fieldset disabled={!o.alerts && !o.pendingAlerts} className="grid gap-2 rounded-xl disabled:opacity-60">
         {(
           [
-            ['dailyAlerts', 'گزارش روزانه'],
+
             ['stageAlerts', 'شروع مرحله جاری'],
             ['nearAlerts', 'نزدیک شدن مهلت'],
+            ['overdueAlerts','گذشتن از مهلت'],
             ['paymentAlerts', 'دریافت وجه تأییدشده امروز'],
+            ['dailyAlerts', 'خلاصه روزانه کارها'],
           ] as const
         ).map(([key, label]) => (
-          <label key={key}>
-            <input type="checkbox" checked={o[key]} onChange={(e) => update({ [key]: e.target.checked })} />{' '}
-            {label}
+          <label key={key} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#07111f] p-3">
+            <span className="flex items-center gap-2 font-bold">
+              <i className={'size-2 rounded-full '+({stageAlerts:'bg-sky-400',nearAlerts:'bg-amber-400',overdueAlerts:'bg-rose-400',paymentAlerts:'bg-emerald-400',dailyAlerts:'bg-slate-400'})[key]}/>
+              {label}
+            </span>
+            <input type="checkbox" role="switch" className="office-toggle" checked={o[key]} onChange={(e) => update({ [key]: e.target.checked })} />
           </label>
         ))}
         <label>
@@ -189,7 +205,7 @@ export default function OfficeSettings() {
           امروز و مهلت‌های نزدیک قبلی را هم شامل شود.
         </p>
       </fieldset>
-      <label className="block">
+      {!alertsOnly&&<label className="block">
         ظرفیت روزانه هر نفر برای پرونده‌های سررسیددار
         <input
           className={style}
@@ -199,20 +215,13 @@ export default function OfficeSettings() {
           value={o.casesPerDay}
           onChange={(e) => update({ casesPerDay: Number(e.target.value) })}
         />
-      </label>
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          checked={o.overdueAlerts}
-          disabled={!o.alerts && !o.pendingAlerts}
-          onChange={(e) => update({ overdueAlerts: e.target.checked })}
-        />
-        هشدار جداگانه برای مهلت‌های گذشته، حتی نیمه‌شب
-      </label>
+      </label>}
       <p className="text-white/70">
         با فعال شدن گزارش و هشدار، هر سه دقیقه مهلت‌ها بررسی می‌شوند. بار اول موارد عقب‌افتاده قبلی هم در یک
         پیام شمارش می‌شوند. برای هر پرونده و تاریخ فقط یک بار تلاش می‌شود.
       </p>
+      <details open={!alertsOnly} className="rounded-lg border border-white/10 p-2">
+        <summary className="cursor-pointer text-gold">شماره مدیر، قالب و ساعت گزارش · {o.hour.toLocaleString('fa-IR')} به وقت مسقط</summary>
       <div className="grid gap-3 sm:grid-cols-2">
         <label>
           شماره مدیر با کد کشور
@@ -254,12 +263,12 @@ export default function OfficeSettings() {
           />
         </label>
       </div>
+      </details>
       <button className="rounded-lg bg-gold px-4 py-2 font-bold text-[#07111f]" onClick={save}>
-        ذخیره تنظیمات دفتر
+        {alertsOnly?'ذخیره هشدارها':'ذخیره تنظیمات دفتر'}
       </button>
-      <PhoneConnection />
-      <OfficePush />
-      <OfficeMonitor config={config} dirty={dirty} />
+      {!alertsOnly&&<><PhoneConnection /><OfficePush /></>}
+      <OfficeMonitor alertsOnly={alertsOnly} config={config} dirty={dirty} />
     </fieldset>
   );
 }

@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
-  Lock, Mail, Eye, EyeOff, LayoutDashboard, Plus, Search, 
+  Bell, Lock, Mail, Eye, EyeOff, LayoutDashboard, Plus, Search,
   Trash2, Edit3, Globe, Save, LogOut, Check, X, FileText, 
   Layers, Landmark, Briefcase, Calendar, AlertTriangle, ExternalLink, Menu,
   DollarSign, Languages, Users, Image as ImageIcon, Phone, MessageSquare, ChevronDown, Car, ShieldCheck, Settings, BarChart3, MessageCircle
@@ -13,6 +13,7 @@ import { toast, Toaster } from 'sonner';
 import QMSScreen from '@/components/qms-screen';
 import type { Contact } from '@/lib/customer-cases';
 import * as Tabs from '@radix-ui/react-tabs';
+import { allowCaseExit } from '@/components/case-workspace';
 import OfficeBoard from '@/components/office-board';
 import CustomersScreen from '@/components/customers-screen';
 import WhatsAppScreen from '@/components/whatsapp-screen';
@@ -154,6 +155,7 @@ export default function AdminPage() {
   }, []);
 
   const changeActiveScreen = (screen: 'services' | 'requests' | 'qms' | 'customers' | 'cars' | 'reports' | 'access' | 'settings' | 'whatsapp') => {
+    if(!allowCaseExit())return false;
     setChatTarget(undefined);
     setActiveScreen(screen);
     setIsMobileMenuOpen(false);
@@ -161,6 +163,7 @@ export default function AdminPage() {
     try {
       localStorage.setItem('admin_active_screen', screen);
     } catch (e) {}
+    return true;
   };
 
   const changeCarSubTab = (tab: 'calendar' | 'fleet' | 'contracts' | 'accounting') => {
@@ -190,7 +193,7 @@ export default function AdminPage() {
   const openCustomerChat = ({ name, phone }: Contact) => {
     setSelectedCaseRequest(null);
     if (activeScreen === 'whatsapp') return;
-    changeActiveScreen('whatsapp');
+    if(!changeActiveScreen('whatsapp'))return;
     setChatTarget({ name, phone });
   };
   const [contact, setContact] = useState<Contact>();
@@ -937,16 +940,16 @@ export default function AdminPage() {
           {isAllowed('requests') && (
             <button
               className={'flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-right text-xs font-bold '+(activeScreen==='requests'&&officeView==='invoices'?'bg-gold text-[#0f1e37]':'text-white/70 hover:bg-white/5')}
-              onClick={()=>{setOfficeView('invoices');changeActiveScreen('requests')}}
+              onClick={()=>{if(changeActiveScreen('requests')) setOfficeView('invoices')}}
             ><FileText className="h-4.5 w-4.5" />صورتحساب‌های دفتر</button>
           )}
           {isAllowed('requests') && (
             <button
               onClick={() => {
-                setOfficeView('priority');changeActiveScreen('requests');
+                if(changeActiveScreen('requests')) setOfficeView('priority');
               }}
               className={`w-full flex items-center justify-between px-4 py-3 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
-                activeScreen === 'requests' && officeView!=='invoices'
+                activeScreen === 'requests' && officeView!=='invoices' && officeView!=='alerts'
                   ? 'bg-gold text-[#0f1e37] shadow-lg shadow-gold/15'
                   : 'text-white/70 hover:bg-white/5 hover:text-white'
               }`}
@@ -1153,6 +1156,11 @@ export default function AdminPage() {
           )}
 
           {/* SETTINGS (general manager only): company signature for contracts */}
+          {currentUser?.role==='superadmin' && <button
+            onClick={()=>{if(changeActiveScreen('requests'))setOfficeView('alerts')}}
+            className={'flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-right text-xs font-bold '+(activeScreen==='requests'&&officeView==='alerts'?'bg-gold text-[#0f1e37]':'text-white/70 hover:bg-white/5')}>
+            <Bell size={18}/>هشدارها
+          </button>}
           {currentUser?.role === 'superadmin' && (
             <button
               onClick={() => {
@@ -1234,17 +1242,19 @@ export default function AdminPage() {
     const tabStyle = 'flex min-h-11 items-center justify-center gap-2 rounded-xl px-2 py-2 text-xs font-bold text-white/70 hover:text-white focus-visible:outline-2 focus-visible:outline-white data-[state=active]:bg-gold data-[state=active]:text-[#0f1e37] sm:px-5 sm:text-sm';
 
     return (
-      <Tabs.Root value={officeView} onValueChange={setOfficeView} className="space-y-4 animate-fadeIn text-white" dir="rtl">
+      <Tabs.Root value={officeView} onValueChange={view=>{if(allowCaseExit())setOfficeView(view)}} className="space-y-4 animate-fadeIn text-white" dir="rtl">
         <Tabs.List aria-label="نمایش پرونده‌ها" className="grid grid-cols-2 gap-1 rounded-2xl border border-white/10 bg-[#0b172a] p-1 sm:flex sm:w-fit">
           <Tabs.Trigger value="priority" className={tabStyle}>
             اولویت تماس امروز
           </Tabs.Trigger>
           <Tabs.Trigger value="invoices" className={tabStyle}>صورتحساب‌ها</Tabs.Trigger>
-          <Tabs.Trigger value="requests" className={tabStyle}>
+          {currentUser?.role==='superadmin'&&<Tabs.Trigger value="alerts" className={tabStyle}>هشدارها</Tabs.Trigger>}
+          <Tabs.Trigger value="requests"  className={tabStyle}>
             <span>درخواست‌ها و تسک‌های ادامه‌دار</span>
             <span className="rounded-full border border-current px-2 text-xs tabular-nums">{filteredRequests.length}</span>
           </Tabs.Trigger>
         </Tabs.List>
+        {currentUser?.role==='superadmin'&&<Tabs.Content value="alerts"><OfficeBoard alerts onChat={openCustomerChat} refreshRequests={fetchRequests}/></Tabs.Content>}
         <Tabs.Content value="invoices"><OfficeBoard onChat={openCustomerChat} invoices refreshRequests={fetchRequests}/></Tabs.Content>
         <Tabs.Content value="priority">
           <OfficeBoard onChat={openCustomerChat} refreshRequests={fetchRequests} />
@@ -2073,6 +2083,8 @@ export default function AdminPage() {
       <AnimatePresence>
         {selectedCaseRequest && (
           <CaseModal
+            key={selectedCaseRequest.id}
+            canManage={currentUser?.role === 'superadmin' || currentUser?.allowedScreens.includes('requests')}
             request={selectedCaseRequest}
             inChat={activeScreen === 'whatsapp'}
             onChat={() => openCustomerChat(selectedCaseRequest)}
@@ -2152,10 +2164,10 @@ export default function AdminPage() {
             <div className="max-w-[1650px] mx-auto w-full flex items-center justify-between">
               <div>
                 <h1 className="text-base font-extrabold text-white leading-none">
-                  {activeScreen === 'services' ? 'مدیریت خدمات' : activeScreen === 'requests' ? 'درخواست‌های ارسالی و تسک‌های ادامه‌دار' : activeScreen === 'qms' ? 'مدیریت صف نوبت‌دهی (QMS)' : activeScreen === 'customers' ? 'مدیریت مشتریان (CRM)' : activeScreen === 'whatsapp' ? 'صندوق واتس‌اپ' : activeScreen === 'access' ? 'مدیریت دسترسی‌ها' : activeScreen === 'settings' ? 'تنظیمات' : activeScreen === 'reports' ? 'گزارشات مالی' : 'مدیریت خودروها'}
+                  {activeScreen === 'services' ? 'مدیریت خدمات' : activeScreen === 'requests' ? (officeView==='alerts'?'هشدارها':officeView==='invoices'?'صورتحساب‌های دفتر':'درخواست‌های ارسالی و تسک‌های ادامه‌دار') : activeScreen === 'qms' ? 'مدیریت صف نوبت‌دهی (QMS)' : activeScreen === 'customers' ? 'مدیریت مشتریان (CRM)' : activeScreen === 'whatsapp' ? 'صندوق واتس‌اپ' : activeScreen === 'access' ? 'مدیریت دسترسی‌ها' : activeScreen === 'settings' ? 'تنظیمات' : activeScreen === 'reports' ? 'گزارشات مالی' : 'مدیریت خودروها'}
                 </h1>
                 <p className="text-[10px] text-white/50 mt-1.5 font-bold">
-                  {activeScreen === 'services' ? 'ایجاد، ویرایش، حذف و تنظیم خدمات فعال وب‌سایت' : activeScreen === 'requests' ? 'مدیریت پرونده‌ها، سوابق پیگیری و آپلود مدارک' : activeScreen === 'qms' ? 'مدیریت پویای نوبت‌های کیوسک و حضوری' : activeScreen === 'customers' ? 'لیست پرونده‌ها، سوابق و مدارک مشتریان' : activeScreen === 'whatsapp' ? 'پیام‌ها، ویس‌ها و فایل‌های واتس‌اپ دفتر، برای هر مشتری یک پرونده' : activeScreen === 'access' ? 'تعریف کاربران همکار و تعیین بخش‌های مجاز برای هر کدام' : activeScreen === 'settings' ? 'امضای شرکت، لیست سیاه شماره‌ها و اتصال واتس‌اپ دفتر' : activeScreen === 'reports' ? 'گزارش درآمد و هزینه به تفکیک خودرو و نوع، با خروجی اکسل' : 'تعریف ناوگان، تقویم اشغال خودروها، قراردادها و حسابداری مالی اجاره'}
+                  {activeScreen === 'services' ? 'ایجاد، ویرایش، حذف و تنظیم خدمات فعال وب‌سایت' : activeScreen === 'requests' ? (officeView==='invoices'?'هزینه خدمات، واریزی‌ها و مانده هر پرونده به ریال عمان':'مدیریت پرونده‌ها، سوابق پیگیری و آپلود مدارک') : activeScreen === 'qms' ? 'مدیریت پویای نوبت‌های کیوسک و حضوری' : activeScreen === 'customers' ? 'لیست پرونده‌ها، سوابق و مدارک مشتریان' : activeScreen === 'whatsapp' ? 'پیام‌ها، ویس‌ها و فایل‌های واتس‌اپ دفتر، برای هر مشتری یک پرونده' : activeScreen === 'access' ? 'تعریف کاربران همکار و تعیین بخش‌های مجاز برای هر کدام' : activeScreen === 'settings' ? 'امضای شرکت، لیست سیاه شماره‌ها و اتصال واتس‌اپ دفتر' : activeScreen === 'reports' ? 'گزارش درآمد و هزینه به تفکیک خودرو و نوع، با خروجی اکسل' : 'تعریف ناوگان، تقویم اشغال خودروها، قراردادها و حسابداری مالی اجاره'}
                 </p>
               </div>
               
@@ -2181,7 +2193,7 @@ export default function AdminPage() {
               ) : activeScreen === 'customers' ? (
                 <CustomersScreen requests={requests} onCase={setSelectedCaseRequest} onNew={startWhatsAppCase} onBlacklistChange={fetchRequests} />
               ) : activeScreen === 'whatsapp' ? (
-                currentUser && <WhatsAppScreen initialChat={chatTarget} refreshCases={fetchRequests} retryCases={requestsError ? fetchRequests : undefined} requests={requestsError ? null : requests} onCase={setSelectedCaseRequest} onNew={startWhatsAppCase} key={currentUser.email} reader={currentUser.email} onBlacklistChange={fetchRequests} />
+                currentUser && <WhatsAppScreen openAlerts={currentUser.role==='superadmin'?()=>{if(changeActiveScreen('requests'))setOfficeView('alerts')}:undefined} initialChat={chatTarget} refreshCases={fetchRequests} retryCases={requestsError ? fetchRequests : undefined} requests={requestsError ? null : requests} onCase={setSelectedCaseRequest} onNew={startWhatsAppCase} key={currentUser.email} reader={currentUser.email} onBlacklistChange={fetchRequests} />
               ) : activeScreen === 'access' && currentUser?.role === 'superadmin' ? (
                 <AccessScreen />
               ) : activeScreen === 'settings' && currentUser?.role === 'superadmin' ? (

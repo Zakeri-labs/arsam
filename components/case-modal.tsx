@@ -1,6 +1,8 @@
 'use client';
 
 import { phoneKey } from '@/lib/phone-key';
+import { CaseWorkspace,allowCaseExit } from './case-workspace';
+import OfficeBoard from './office-board';
 import { CustomerThread } from './whatsapp-screen';
 import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
@@ -62,16 +64,19 @@ function formatDate(dateStr: string) {
 export default function CaseModal({
   request,
   inChat,
+  canManage,
   onChat,
   onClose,
   onUpdateSuccess,
 }: {
   request: ServiceRequest;
   inChat?: boolean;
+  canManage?: boolean;
   onChat?: () => void;
   onClose: () => void;
   onUpdateSuccess: (updatedRequest: ServiceRequest) => void;
 }) {
+  const [section, setSection] = useState(canManage?0:2);
   const [source, setSource] = useState<string>(request.source || 'web');
   const [queueStatus, setQueueStatus] = useState<string>(request.queueStatus || 'waiting');
   const [description, setDescription] = useState<string>(request.description || '');
@@ -136,6 +141,7 @@ export default function CaseModal({
 
   // Save changes
   const handleSave = async () => {
+    if(!allowCaseExit())return;
     setSaving(true);
     try {
       const res = await fetch('/api/requests', {
@@ -179,7 +185,7 @@ export default function CaseModal({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        onClick={onClose}
+        onClick={()=>{if(allowCaseExit())onClose()}}
         className="absolute inset-0 bg-black/70 backdrop-blur-xs"
       />
 
@@ -188,7 +194,7 @@ export default function CaseModal({
         initial={{ scale: 0.96, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         exit={{ scale: 0.96, opacity: 0 }}
-        className="relative z-10 w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-3xl p-6 bg-[#0b172a] text-white shadow-2xl space-y-5 border border-white/10"
+        className="relative z-10 w-full max-w-7xl max-h-[94dvh] overflow-y-auto rounded-3xl p-3 md:p-5 bg-[#0b172a] text-white shadow-2xl space-y-5 border border-white/10"
         dir="rtl"
       >
         {/* Header */}
@@ -212,7 +218,7 @@ export default function CaseModal({
           </div>
 
           <button
-            onClick={onClose}
+            onClick={()=>{if(allowCaseExit())onClose()}}
             className="p-1.5 rounded-xl text-white/40 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
           >
             <X size={20} />
@@ -226,8 +232,16 @@ export default function CaseModal({
           </div>
         )}
 
+        <div className="flex flex-wrap items-center gap-2">
+          {canManage && ['پرونده و مراحل کار','صورتحساب و پرداخت‌ها', 'ویرایش مشخصات'].map((label, i) => (
+            <button key={label} type="button" aria-pressed={section === i} onClick={() => setSection(i)}
+              className="rounded-xl px-3 py-2 text-xs font-bold text-white/70 aria-pressed:bg-gold aria-pressed:text-slate-950">
+              {label}
+            </button>
+          ))}
         {onChat && phoneKey(request.phone) && (
           <button type="button" onClick={() => {
+            if(!allowCaseExit())return;
             const edited = description !== (request.description || '') || source !== (request.source || 'web')
               || queueStatus !== (request.queueStatus || 'waiting') || files !== request.files && (files.length > 0 || !!request.files?.length);
             if (!edited || window.confirm('تغییرات ذخیره نشده‌اند. بدون ذخیره به چت برگردید؟')) onChat();
@@ -236,7 +250,13 @@ export default function CaseModal({
             {inChat ? 'بازگشت به چت مشتری' : 'رفتن به چت مشتری'}
           </button>
         )}
-        {!inChat && <CustomerThread chatKey={phoneKey(request.phone)} caseId={request.id} />}
+        </div>
+        {canManage && <div hidden={section!==0}>
+          <CaseWorkspace id={request.id} phone={request.phone} />
+        </div>}
+        {canManage && section===1 && <OfficeBoard invoiceCaseId={request.id} onChat={()=>onChat?.()} refreshRequests={()=>{}}/>}
+        <div hidden={section!==2} className="mx-auto max-w-3xl space-y-4">
+        {!canManage && !inChat && <CustomerThread chatKey={phoneKey(request.phone)} caseId={request.id} />}
         {/* Source & Status Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Source Selector */}
@@ -322,7 +342,7 @@ export default function CaseModal({
             onChange={(e) => setDescription(e.target.value)}
             rows={4}
             placeholder="یادداشت‌های پیگیری، تاریخچه تماس، مراحل دولتی یا توضیحات کارهای انجام شده را اینجا وارد کنید..."
-            className="w-full rounded-xl bg-[#07111f] border border-white/10 p-3 text-xs text-white placeholder-white/30 outline-none focus:border-gold leading-relaxed font-medium"
+            className="w-full rounded-xl bg-[#07111f] border border-white/10 p-3 text-xs text-white placeholder-white/30 focus-visible:outline-gold focus:border-gold leading-relaxed font-medium"
           />
         </div>
 
@@ -394,7 +414,7 @@ export default function CaseModal({
         {/* Footer Actions */}
         <div className="flex items-center justify-between border-t border-white/10 pt-4">
           <button
-            onClick={onClose}
+            onClick={()=>{if(allowCaseExit())onClose()}}
             className="px-5 py-2.5 rounded-xl border border-white/10 text-white/70 text-xs font-bold hover:bg-white/5 cursor-pointer"
           >
             بستن
@@ -406,8 +426,9 @@ export default function CaseModal({
             className="px-7 py-2.5 rounded-xl font-black text-xs cursor-pointer flex items-center gap-2 bg-gold text-[#0f1e37] hover:brightness-110 transition-all shadow-md disabled:opacity-50"
           >
             {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
-            <span>ذخیره تمامی تغییرات پرونده</span>
+            <span>ذخیره مشخصات</span>
           </button>
+        </div>
         </div>
       </motion.div>
     </div>
