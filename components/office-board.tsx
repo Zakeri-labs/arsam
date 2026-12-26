@@ -1,4 +1,5 @@
 'use client';
+import { CaseStage } from './case-replies';
 
 import { ReviewMessage } from './whatsapp-screen';
 import { useState, useEffect, useCallback } from 'react';
@@ -72,6 +73,8 @@ function PriorityRow({ task, rank, known, open, expanded }: {
           <span className="flex w-full min-w-0 flex-wrap items-center gap-x-2 @[670px]:block">
             <b className="block truncate text-sm font-black text-white" title={row.name}>{row.name || <bdi>{row.phone}</bdi>}</b>
             <small className="block text-[10.5px] text-slate-400">{known ? 'مشتری قدیمی' : 'مشتری تازه'}</small>
+            {task.needsDecision && <small className="block font-bold text-red-300">نیازمند تصمیم</small>}
+            {task.reply && <small className="block text-gold">بی‌پاسخ</small>}
           </span>
           <span title={row.service_title} className="w-full text-xs font-bold leading-5 text-blue-300 [overflow-wrap:anywhere] @[670px]:line-clamp-2">{row.service_title}</span>
           <span className={badge+' @[670px]:justify-self-center '+(urgent?'border-[#ff8276]/40 bg-[#ff8276]/10 text-[#ff9489]':high && days!==null?'border-gold/40 bg-gold/10 text-gold':muted)}>
@@ -91,7 +94,7 @@ function PriorityRow({ task, rank, known, open, expanded }: {
   );
 }
 
-function Details({task}:{task:Task}){
+function Details({task,refresh}:{task:Task;refresh:()=>void}){
   const {row}=task;
   const [finance,setFinance]=useState(false);
   return (
@@ -114,6 +117,8 @@ function Details({task}:{task:Task}){
             className={finance === !!i ? action : 'rounded-lg px-3 py-2 text-white/70 hover:bg-white/5'}>{title}</button>)}
       </div>
       <div hidden={finance}>
+        {row.reply_stage && <CaseStage key={row.id+row.reply_stage} id={row.id} stage={row.reply_stage} refresh={refresh} />}
+        {task.needsDecision && <p className="text-sm text-red-300">برای تعیین تکلیف، اقدام بعدی یا مراحل کار را تأیید و ذخیره کنید.</p>}
         <CaseWorkspace id={row.id} phone={row.phone} stamp={row.office_work?.updated_at} links={row.office_links.length} />
       </div>
       {finance && <BillingCase task={task}/>}
@@ -335,6 +340,9 @@ export default function OfficeBoard({
         .join(' ')
         .includes(search),
     );
+  const unmatched = unassigned.filter(w => [w.name,w.phone].join(' ').includes(search));
+  const pending = visible.filter(t => t.needsDecision).length;
+  const unanswered = new Set(visible.filter(t => t.reply).map(t => phoneKey(t.row.phone))).size;
   const shown = visible.slice(0,limit);
   const selected = visible.find(t=>t.row.id===opened);
   if(selected && !shown.includes(selected))shown.push(selected);
@@ -358,7 +366,7 @@ export default function OfficeBoard({
                   <ArrowRight size={14}/>بازگشت به فهرست
                 </Dialog.Close>
               </div>
-              <Details key={selected.row.id} task={selected}/>
+              <Details key={selected.row.id} task={selected} refresh={load}/>
             </Dialog.Content>
           </Dialog.Portal>
         </Dialog.Root>
@@ -367,6 +375,11 @@ export default function OfficeBoard({
       <div className="flex flex-wrap items-center gap-3">
         {failed && <span role="alert" className="text-xs text-amber-200">به‌روزرسانی ناموفق بود. اطلاعات قبلی نمایش داده می‌شود.</span>}
         <h2 className="font-black">{('درخواست‌ها به ترتیب اولویت (' + digits(visible.length) + ')')}</h2>
+        {tab !== 'report' && <div className="flex flex-wrap gap-3 text-xs">
+          <span className="text-red-300">{digits(pending)} نیازمند تصمیم</span>
+          <span className="text-amber-300">{digits(visible.filter(t => t.days !== null && t.days <= 3).length)} فوری</span>
+          <span className="text-gold">{digits(unanswered)} مخاطب بی‌پاسخ</span>
+        </div>}
         <button
           onClick={() => {
             void load();
@@ -442,10 +455,10 @@ export default function OfficeBoard({
         </>
       ) : (
         <>
-          {tab === 'today' && unassigned.length > 0 && (
+          {tab === 'today' && unmatched.length > 0 && (
             <details className="text-xs text-amber-200">
-              <summary className="cursor-pointer py-2">بی‌پاسخ بدون پرونده باز ({unassigned.length})</summary>
-              {unassigned.map((w) => (
+              <summary className="cursor-pointer py-2">بی‌پاسخ بدون اتصال مشخص به پرونده ({unmatched.length})</summary>
+              {unmatched.map((w) => (
                 <a className="flex gap-2 py-2" href={'tel:' + w.phone.replace(/[^0-9+]/g, '')} key={w.key}>
                   <Phone size={14} />
                   {w.name || w.phone} ·{' '}

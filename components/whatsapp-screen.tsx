@@ -9,12 +9,13 @@ import { ArrowRight, ArrowDown, FileText, Loader2, Phone, RefreshCw, Search, Spa
 import { documentKinds, documentLabels, type DocumentResult } from '@/lib/document-fields';
 import { phoneKey } from '@/lib/phone-key';
 import { customerDirectory, type CaseSummary, type Contact } from '@/lib/customer-cases';
+import {ChatReply,replyLabels} from './case-replies';
 import ArchiveVoices from './archive-voices';
 import VoiceTranscript from './voice-transcript';
 import BlacklistButton from '@/components/blacklist-button';
 
 // Office WhatsApp inbox: one continuing file per customer, filled by the agent on
-// the office Windows PC (windows-agent/). Read-only; replies stay in WhatsApp.
+// the office PC and live webhooks. AI replies require explicit office settings.
 
 interface Conversation {
   badge?:{title:string;due:string|null;latestInbound?:boolean};
@@ -37,6 +38,7 @@ interface Message {
   body: string | null;
   transcript?: string | null;
   voiceSummary?: string;
+  replyState?: string;
   documentResult?: DocumentResult;
   documentState?: 'queued' | 'processing' | 'failed';
   voiceState?: 'archive' | 'queued' | 'processing' | 'failed' | 'ready';
@@ -249,7 +251,7 @@ async function fetchBatch(params: URLSearchParams, signal: AbortSignal) {
 type ThreadState = { items: Message[]; first: number; more: boolean };
 type Mode = 'initial' | 'older' | 'refresh';
 
-function Thread({ scoped, onLatest, focus, chat, onRead, readAt, caseId, openCase }: { scoped?: boolean; onLatest?:(last?:Message)=>void; focus?:string; openCase?: (id: string) => void; caseId?: string; chat: Pick<Conversation, 'chatKey'>; readAt?: string; onRead: (stamp: string) => void }) {
+function Thread({ scoped, onLatest, focus, chat, onRead, readAt, caseId, openCase }: { scoped?: boolean; onLatest?:(last?:Message)=>void; focus?:string; openCase?: (id: string) => void; caseId?: string; chat: Pick<Conversation, 'chatKey'> & {phone?:string}; readAt?: string; onRead: (stamp: string) => void }) {
   const [filter,setFilter]=useState('all');
   const [priority,setPriority]=useState('all');
   const [onlyCase,setOnlyCase]=useState(!!scoped);
@@ -419,6 +421,9 @@ function Thread({ scoped, onLatest, focus, chat, onRead, readAt, caseId, openCas
         </>}
         {filtered && thread.more && <button type="button" disabled={older} onClick={()=>load('older',thread)}>بررسی پیام‌های قبلی</button>}
       </div>
+      {openCase && !filtered && last && !last.fromMe && last.office && <ChatReply
+        key={last.id+last.office.id} id={last.id} caseId={last.office.id} title={last.office.title}
+        phone={chat.phone||key} reload={()=>void load('refresh',thread)} />}
       {!items.length&&<p className="text-center text-xs text-white">{onlyCase ? 'در این بخش از گفتگو پیامی برای این پرونده نیست' : 'در پیام‌های بارگذاری‌شده موردی نیست'}.</p>}
       <Virtuoso key={[filter, priority, onlyCase].join('-')}
         ref={list}
@@ -450,6 +455,7 @@ function Thread({ scoped, onLatest, focus, chat, onRead, readAt, caseId, openCas
                  {scoped && <p className={'mb-1 text-[11px] font-bold ' + (m.fromMe ? 'text-gold' : 'text-emerald-300')}>{m.fromMe ? 'دفتر' : 'مشتری'}</p>}
                 <MessageBody m={m} result={archives.get(m.id)} transcribe={transcribe} />
                 {m.office&&<OfficeMessage inHistory={scoped && onlyCase} openCase={openCase} receipt={m.documentResult?.kind==='receipt'} id={m.id} info={m.office} cases={cases} reload={()=>{request.current?.abort();request.current=null;setThread(null);void load('initial')}}/>}
+                {m.replyState && <span className="text-[11px] text-emerald-200">{replyLabels[m.replyState]}</span>}
                 <p className="mt-1 text-[9.5px] text-white/50">{m.fromMe && !scoped ? 'دفتر · ' : ''}{time(m.sentAt)}</p>
               </div>
             </div>

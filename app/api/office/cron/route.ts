@@ -1,3 +1,4 @@
+import { replyNext } from '@/lib/case-replies';
 import { summarizeNext } from '@/lib/voice-summary';
 import { dailyPush } from '@/lib/office-push';
 import { timingSafeEqual, createHash } from 'node:crypto';
@@ -20,6 +21,7 @@ export async function GET(req: Request) {
     }
     const tasks = await Promise.allSettled([
       process.env.VERCEL_ENV === 'production' ? summarizeNext() : undefined,
+      replyNext(),
       digest(),
       dailyPush(),
       (async () => {

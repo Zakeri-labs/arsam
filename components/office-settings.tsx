@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { ReplySettings } from './case-replies';
 import OfficePush from './office-push';
 import OfficeMonitor from './office-monitor';
 import { toast } from 'sonner';
@@ -267,7 +268,7 @@ export default function OfficeSettings({alertsOnly=false}:{alertsOnly?:boolean}=
       <button className="rounded-lg bg-gold px-4 py-2 font-bold text-[#07111f]" onClick={save}>
         {alertsOnly?'ذخیره هشدارها':'ذخیره تنظیمات دفتر'}
       </button>
-      {!alertsOnly&&<><PhoneConnection /><OfficePush /></>}
+      {!alertsOnly&&<><PhoneConnection /><OfficePush /><ReplySettings /></>}
       <OfficeMonitor alertsOnly={alertsOnly} config={config} dirty={dirty} />
     </fieldset>
   );

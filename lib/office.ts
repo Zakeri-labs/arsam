@@ -174,6 +174,7 @@ export type Work = z.infer<typeof workSchema> & {
 };
 export type MissedCall = { id: string; phone: string; occurred_at: string; resolved_at: string | null };
 export type CaseRow = {
+  reply_stage?: import('./reply-policy').Stage;
   source?: string;
   id: string;
   name: string;
@@ -189,6 +190,8 @@ export type CaseRow = {
     updated_at: string;
   } | null;
   office_work: Work | null;
+  // Set server-side only for an incoming message linked to this case in the current turn.
+  waitingSince?: string;
   office_ledger: Entry[];
   office_links: { message_id: string; proposal: Proposal | null; dismissed: boolean }[];
 };
@@ -215,14 +218,17 @@ export function dueWeek(rows: CaseRow[], capacity: number, now = Date.now()) {
 }
 export function prioritize(rows: CaseRow[], waiting: Waiting[], idleHours: number, now = Date.now()) {
   const unanswered = new Map(waiting.map((w) => [w.key, w]));
-  const open = new Set<string>();
+  const matched = new Set<string>();
   const tasks = rows
     .map((row) => {
       const w = row.office_work;
       const closed = ['completed', 'absent'].includes(row.queue_status || '');
       const key = phoneKey(row.phone);
-      if (!closed) open.add(key);
-      const reply = !closed && unanswered.get(key);
+      const pending = unanswered.get(key);
+      const reply = !closed && !!pending && row.waitingSince === pending.since;
+      if (reply) matched.add(key);
+      // AI can refresh updated_at and propose a plan. Only a saved staff plan counts.
+      const needsDecision = !closed && !(w?.edited && (w.next_action.trim() || w.steps.length));
       const due = closed
         ? undefined
         : [w?.workflow?.deadline, ...(w?.steps || []).filter(s => !s.done).map(s => s.due)]
@@ -238,14 +244,15 @@ export function prioritize(rows: CaseRow[], waiting: Waiting[], idleHours: numbe
           : days <= 0
             ? 10000 - days
             : Math.max(0, 11 - days) * 200 + (days <= 3 ? 1000 : 0)) +
+        (needsDecision ? 12000 : 0) +
         (reply ? 500 : 0) +
         (idle ? 100 : 0) +
         (w?.worth === 'high' ? 80 : 0) +
         (balance > 0 ? 40 : 0);
-      return { row, days, total, paid, balance, idle, closed, reply: !!reply, score };
+      return { row, days, total, paid, balance, idle, closed, reply, needsDecision, score };
     })
     .sort((a, b) => b.score - a.score);
-  return { tasks, unassigned: waiting.filter((w) => !open.has(w.key)) };
+  return { tasks, unassigned: waiting.filter((w) => !matched.has(w.key)) };
 }
 
 // Preserve unambiguous Gregorian deadlines even if the model omits a step.

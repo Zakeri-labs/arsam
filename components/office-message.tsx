@@ -27,6 +27,7 @@ export type Insight = {
   worth: Work['worth'] | null;
   insight?: {
     action: string;
+    mode?: string;
     changes?: Partial<Record<keyof typeof fields, {before: Value; after: Value}>>;
     title?: string;
     steps?: Work['steps'];
@@ -94,7 +95,9 @@ export function OfficeMessage({
   const review = !info.manual && snapshot?.review;
   const service = messageSubject(info);
   const worth = info.worth || (!info.manual && snapshot?.worth);
-  const status = info.id
+  const status = snapshot?.action==='reply' && !info.manual
+    ? snapshot.mode==='auto' ? 'پاسخ خودکار AI' : 'پاسخ تأییدشدهٔ اپراتور'
+    : info.id
     ? info.manual ? 'ثبت دستی در پرونده'
       : snapshot?.action === 'new' ? 'پرونده خودکار ایجاد شد'
       : snapshot?.action === 'continue' ? 'ثبت خودکار در پرونده'
@@ -238,7 +241,7 @@ export function OfficeMessage({
         </p>
         {snapshot?.reviewedAt && <p>بررسی شد · {snapshot.resolution==='confirmed'?'ارتباط تأیید شد':'غیرکاری'} · {new Date(snapshot.reviewedAt).toLocaleString('fa-IR',{timeZone:'Asia/Muscat'})}</p>}
         {info.status==='done' && !info.manual && !snapshot?.action && <p>جزئیات تصمیم اولیه برای این پیام قدیمی ثبت نشده است.</p>}
-        {snapshot?.action && (
+        {snapshot?.action && snapshot.action !== 'reply' && (
           <div className="rounded-lg bg-black/20 p-2">
             <b>برداشت هنگام تحلیل</b>
             <p>

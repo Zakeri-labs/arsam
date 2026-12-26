@@ -54,7 +54,14 @@ export async function GET(request: Request) {
     const page=await getThread(chat,before,focus);
     if(page.messages.length && (auth.user.role==='superadmin'||auth.user.allowedScreens.includes('requests'))){
       const {data,error}=await supabase.rpc('office_thread',{chat,mids:page.messages.map(m=>m.id)});
-      if(!error && data)return NextResponse.json({...page,messages:page.messages.map(m=>({...m,office:data.items[m.id]})),cases:data.cases},{headers:{'Cache-Control':'no-store'}});
+      if (!error && data) {
+        const outgoing=page.messages.filter(m=>data.items[m.id]?.insight?.action==='reply').map(m=>m.id);
+        const receipts=outgoing.length ? await supabase.from('office_replies').select('provider_id,state').in('provider_id',outgoing) : null;
+        const states=new Map(receipts?.data?.map(r=>[r.provider_id,r.state]));
+        return NextResponse.json({...page,messages:page.messages.map(m=>({
+          ...m,office:data.items[m.id],replyState:states.get(m.id),
+        })),cases:data.cases},{headers:{'Cache-Control':'no-store'}});
+      }
     }
     return NextResponse.json(page);
   } catch (error: any) {

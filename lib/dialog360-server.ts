@@ -270,9 +270,11 @@ export async function handleWebhook(payload: unknown) {
     media_name: m.media_name,
   }));
 
+  // Only verified live inbound webhooks may trigger automatic customer replies.
+  const liveIds=new Set(wanted.filter(m=>!m.history && !m.from_me).map(m=>m.id));
   const newIds = new Set<string>();
   for (let i = 0; i < rows.length; i += MAX_BATCH) {
-    const r = await ingest(rows.slice(i, i + MAX_BATCH));
+    const r = await ingest(rows.slice(i, i + MAX_BATCH),liveIds);
     for (const id of r.ids) newIds.add(id);
   }
   const media = wanted.filter(m => m.media_id);
