@@ -6,6 +6,10 @@ import { confirmDialog } from './confirm-dialog';
 import type { Options } from '@/lib/office';
 
 const labels: Record<string, string> = {
+  no_speech: 'گفتار قابل تشخیص نبود. فایل را دستی بررسی کنید.',
+  size: 'حجم فایل بیشتر از حد مجاز است',
+  download: 'دریافت فایل انجام نشد',
+  format: 'فرمت فایل پشتیبانی نمی‌شود',
   schema: 'ساختار پاسخ تحلیل نامعتبر است',
   output: 'پاسخ تحلیل کامل نشده',
   timeout: 'زمان پردازش تمام شد',

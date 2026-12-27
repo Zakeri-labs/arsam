@@ -15,11 +15,47 @@ const formats: Record<string, string> = {
   wav: 'audio/wav', webm: 'audio/webm', flac: 'audio/flac', mpeg: 'audio/mpeg', mpga: 'audio/mpeg',
 };
 
+// Some short WhatsApp recordings end at a complete packet without the Ogg end flag.
+// Only modify a verified final page in the upload copy. Never alter storage or audio packets.
+export async function finalizeShortOgg(audio:Blob) {
+  if(audio.size>16000)return audio;
+  const bytes=Buffer.from(await audio.arrayBuffer());
+  let offset=0, last=-1;
+  while(offset<bytes.length){
+    if(offset+27>bytes.length||bytes.toString('ascii',offset,offset+4)!=='OggS'||bytes[offset+4]!==0)return audio;
+    const count=bytes[offset+26];
+    if(!count||offset+27+count>bytes.length)return audio;
+    last=offset;
+    offset+=27+count;
+    for(let i=0;i<count;i++)offset+=bytes[last+27+i];
+  }
+  if(last<=0||offset!==bytes.length||bytes[last+5]&4||bytes[last+26+bytes[last+26]]===255)return audio;
+  const checksum=()=>{
+    let crc=0;
+    for(let i=last;i<bytes.length;i++){
+      crc^=bytes[i]<<24;
+      for(let j=0;j<8;j++)crc=(crc<<1)^((crc&0x80000000)?0x04c11db7:0);
+    }
+    return crc>>>0;
+  };
+  const expected=bytes.readUInt32LE(last+22);
+  bytes.writeUInt32LE(0,last+22);
+  if(checksum()!==expected)return audio;
+  bytes[last+5]|=4;
+  bytes.writeUInt32LE(checksum(),last+22);
+  return new Blob([new Uint8Array(bytes)],{type:'audio/ogg'});
+}
+
 async function convert(job: Claim, key: string, until: number, since: string) {
   const match = /^wa\/\d{4}-\d{2}\/[\w-]+\.([a-z0-9]{1,8})$/.exec(job.object_path);
   if (!match) return false;
   const { data: audio, error } = await supabase.storage.from(MEDIA_BUCKET).download(job.object_path);
-  if (error || !audio?.size || audio.size > 25_000_000) return false;
+  const fail=async (reason:string)=>{
+    await supabase.from('whatsapp_messages').update({voice_error:reason}).eq('voice_claim',job.claim_id);
+    return false;
+  };
+  if(error||!audio?.size)return fail('download');
+  if(audio.size>25_000_000)return fail('size');
   const header = await audio.slice(0, 4).text();
   const extension = header === 'OggS' ? 'ogg' : match[1];
   if (!Object.hasOwn(formats, extension)) return false;
@@ -33,11 +69,12 @@ async function convert(job: Claim, key: string, until: number, since: string) {
 
   const form = new FormData();
   form.set('model', 'gpt-transcribe');
-  form.set('file', audio.slice(0, audio.size, formats[extension]), 'voice.' + extension);
+  const upload=extension==='ogg'?await finalizeShortOgg(audio):audio;
+  form.set('file',upload.slice(0,upload.size,formats[extension]),'voice.'+extension);
   const lang = job.requested_language;
   const fixed = lang && ['fa', 'ar', 'en'].includes(lang) ? lang : null;
   for (const hint of fixed ? [fixed] : ['ar', 'fa', 'en']) form.append('languages[]', hint);
-  if (!fixed || fixed === 'ar') {
+  if (audio.size>=8000 && (!fixed || fixed === 'ar')) {
     const arabic = 'رسالة صوتية لمكتب خدمات في سلطنة عمان، باللهجة الخليجية أو العربية الفصحى.';
     form.set('prompt', fixed ? arabic : 'پیام صوتی فارسی، عربی یا انگلیسی برای دفتر خدمات در عمان. ' + arabic);
     const terms = ['تأشيرة', 'الإقامة', 'جواز السفر', 'ريال عماني', 'مسقط', 'رضا'];
@@ -50,15 +87,14 @@ async function convert(job: Claim, key: string, until: number, since: string) {
     redirect: 'error', signal: AbortSignal.timeout(timeout),
   });
   if (!response.ok) {
-    console.error('Voice transcription HTTP status', response.status);
-    return false;
+    return fail('HTTP '+response.status);
   }
   const result = await response.json();
   await trackUsage('voice', result.usage);
   const text = typeof result?.text === 'string' ? result.text.trim() : '';
-  if (!text || text.length > 100000) return false;
+  if(!text||text.length>100000)return fail(!text?'no_speech':'output');
   const saved = await supabase.from('whatsapp_messages')
-    .update({ voice_text: text, voice_claim: null, voice_retry_at: null, voice_requested_language: null })
+    .update({ voice_text: text, voice_error:null, voice_claim: null, voice_retry_at: null, voice_requested_language: null })
     .eq('kind', 'voice').eq('voice_claim', job.claim_id);
   return !saved.error;
 }
