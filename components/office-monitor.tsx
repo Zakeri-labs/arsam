@@ -13,6 +13,7 @@ const labels: Record<string, string> = {
   document: 'تحلیل مدرک',
   analysis: 'تحلیل گفتگو',
   daily: 'گزارش دفتر',
+  reminder: 'یادآوری تجمیعی دفتر',
   stage: 'شروع مرحله',
   near: 'نزدیک شدن مهلت',
   payment: 'دریافت وجه',

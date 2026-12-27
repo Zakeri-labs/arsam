@@ -109,7 +109,7 @@ export async function templateStatus(options: Options) {
   }
 }
 
-type NoticeKind = 'payment' | 'stage' | 'near' | 'daily' | 'overdue' | 'test';
+type NoticeKind = 'reminder' | 'payment' | 'stage' | 'near' | 'daily' | 'overdue' | 'test';
 
 export async function notifyManager(
   options: Options,
@@ -126,7 +126,9 @@ export async function notifyManager(
         ? testRevision === undefined ? 'test-' + new Date().toISOString().slice(0, 16) : 'activation-' + testRevision
         : new Date(Date.now() + 14400000).toISOString().slice(0, 13);
   if (events) {
-    const { data, error } = await supabase.rpc('office_event_claim', {
+    const { data, error } = kind==='reminder'
+      ? await supabase.rpc('office_reminder_claim',{event_keys:events,notice_slot:slot})
+      : await supabase.rpc('office_event_claim', {
       event_kind: kind,
       event_keys: events,
       notice_slot: slot,
@@ -286,6 +288,18 @@ export async function digest() {
         if (!s.done && s.due && s.due >= todayKey && s.due <= day(Date.now() + options.leadDays * 86400000))
           events.near.push(JSON.stringify([row.id, s.title, s.due]));
       }
+  }
+  if(options.template==='office_manager_notification_fa'){
+    // All causes share one static message. Reserve the entire batch once, including concurrent cron runs.
+    const keys=Object.entries(events).flatMap(([kind,items])=>items.map(item=>kind+':'+item));
+    if(options.overdueAlerts)for(const {row} of open){
+      for(const step of withDeadline(row)){
+        if(!step.done&&step.due&&step.due<todayKey)keys.push(JSON.stringify(['overdue',row.id,step.due]));
+      }
+    }
+    if(scheduled&&(hour===options.hour||urgent||debts||stalled||count))keys.push('daily:'+todayKey+':'+hour);
+    if(keys.length)await notifyManager(options,'reminder','',undefined,keys);
+    return;
   }
   const titles = { stage: 'شروع مرحله', near: 'نزدیک شدن مهلت', payment: 'وصول تأییدشده' };
   for (const kind of ['stage', 'near', 'payment'] as const)

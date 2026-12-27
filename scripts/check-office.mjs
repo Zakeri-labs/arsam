@@ -606,6 +606,12 @@ try {
   );
   await db.exec(monitor);
   await db.exec(monitor);
+  await db.exec(readFileSync(new URL('../supabase_migration_office_manager_reminder.sql',import.meta.url),'utf8'));
+  await db.exec('BEGIN');
+  const reserveReminder=async slot=>(await db.query("select office_reminder_claim(array['a','b','a'],$1) as n",[slot])).rows[0].n;
+  assert.equal(await reserveReminder('one'),2);
+  assert.equal(await reserveReminder('two'),0);
+  await db.exec('ROLLBACK');
   await db.exec(workflow);
   await db.exec(`
     update whatsapp_messages set office_attempts=3,office_retry_at=now()-interval '1 second' where id='old';
