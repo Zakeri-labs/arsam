@@ -12,6 +12,7 @@ const instructions = [
   'Write a concise Persian summary and Persian notes for uncertainty. Preserve names, identifiers, dates and amounts as printed.',
   'Use null for every absent, ambiguous or unreadable field. Use unreadable for illegible inputs.',
   'holder is the named document holder. number is only a document identifier. Never include card or bank account numbers, passwords, MRZ or OTPs.',
+  'Use invoice for an invoice, quotation or pro forma, not receipt. Extract invoice number, company, issued date, final total in amount and explicit currency. Include item names, model, quantities and units in the Persian summary. A billed quantity never proves available stock or payment. Flag quotations or unclear totals in notes.',
   'For a receipt, extract the transferred amount, currency, paidOn and transaction reference only when explicit. Do not use balance or fees.',
   'For multiple documents or payments do not combine facts. Leave ambiguous values null and flag in notes.',
 ].join(' ');

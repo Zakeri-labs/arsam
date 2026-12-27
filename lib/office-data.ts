@@ -4,6 +4,12 @@ import { phoneKey } from './phone-key';
 import { officeConfig } from './office-analysis';
 import { day, prioritize, type Options, type CaseRow, type Metrics } from './office';
 
+function withDeadline(row: CaseRow) {
+  const steps = row.office_work?.steps || [];
+  const due = row.office_work?.workflow?.deadline;
+  return due ? [...steps, {title:'مهلت نهایی پرونده',due,done:false,start:undefined}] : steps;
+}
+
 export async function officeData() {
   const [blocked, config, stats] = await Promise.all([
     getBlacklistKeys({ strict: true }),
@@ -18,7 +24,7 @@ export async function officeData() {
     const { data, error } = await supabase
       .from('requests')
       .select(
-        'id,name,phone,service_title,created_at,source,queue_status,reply_stage,office_invoice(number,title,terms,advance,updated_at),office_work(steps,summary,worth,next_action,editor,edited,updated_at),office_ledger(kind,baisa,reference,source_id,actor,created_at),office_links(message_id,proposal,dismissed,whatsapp_messages(chat_key,from_me,sent_at))',
+        'id,name,phone,service_title,created_at,source,queue_status,reply_stage,office_invoice(number,title,terms,advance,updated_at),office_work(*),office_ledger(kind,baisa,reference,source_id,actor,created_at),office_links(message_id,proposal,dismissed,whatsapp_messages(chat_key,from_me,sent_at))',
       )
       .order('created_at', { ascending: false })
       .order('id')
@@ -233,7 +239,7 @@ export async function digest() {
           events.payment.push(JSON.stringify([row.id, e.created_at, e.reference]));
       }
     if (closed) continue;
-    const steps = row.office_work?.steps || [];
+    const steps = withDeadline(row);
     const current = steps.find((s) => !s.done);
     if (
       options.stageAlerts &&
@@ -255,7 +261,7 @@ export async function digest() {
   if (options.overdueAlerts) {
     const today = day();
     const batch = open.flatMap(({ row }) =>
-      (row.office_work?.steps || []).flatMap((s) =>
+      withDeadline(row).flatMap((s) =>
         !s.done && s.due && s.due < today ? [{ id: row.id, due: s.due }] : [],
       ),
     );

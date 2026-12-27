@@ -41,10 +41,26 @@ export const stepSchema = z
   })
   .strict();
 export const worthSchema = z.enum(['high', 'paid_service', 'free', 'unknown']);
+export const managedStep = stepSchema.extend({
+  manual: z.boolean().optional(),
+  origin: z.enum(['human','ai','legacy']).optional(),
+  owner: z.string().trim().max(100).optional(),
+  waiting: z.enum(['office','customer','authority','none']).optional(),
+  documents: z.array(z.object({name:z.string().trim().min(1).max(120),file:z.string().max(512).optional()})).max(20).optional(),
+  note: z.string().max(500).optional(),
+  completedAt: z.string().datetime({offset:true}).optional(),
+  suggestion: z.object({message:z.string(),done:z.literal(true).optional(),due:z.string().date().optional()}).optional(),
+});
 export const workSchema = z.object({
+  workflow: z.object({
+    history:z.array(z.object({at:z.string(), actor:z.string(), changes:z.array(z.string())})).optional(),
+    deadline:z.string().date().nullable().optional(),
+    lockNext:z.boolean().optional(),
+    lockWorth:z.boolean().optional(),
+  }).optional(),
   next_action: z.string().max(500),
   steps: z
-    .array(stepSchema)
+    .array(managedStep)
     .max(20)
     .refine((steps) => steps.every((s) => !s.start || !s.due || s.start <= s.due)),
   worth: worthSchema,
@@ -129,6 +145,11 @@ export const money = (amount: number) =>
 export function remaining(due: string, now = Date.now()) {
   return Math.round((Date.parse(due) - Date.parse(day(now))) / 86400000);
 }
+export function deadlineState(days:number|null,expanded=false){
+  if(expanded||days===null||!Number.isFinite(days))return undefined;
+  if(days<0)return days<=-3?'critical':'late';
+  return days===0?'today':days<=3?'urgent':days<=10?'near':undefined;
+}
 export type Entry = {
   kind: 'charge' | 'payment';
   baisa: number;
@@ -138,6 +159,7 @@ export type Entry = {
   source_id: string | null;
 };
 export type Proposal = {
+  medium?: 'voice'|'text';
   advance?: string | null;
   terms?: string | null;
   kind: 'charge' | 'payment';
@@ -189,7 +211,7 @@ export function dueWeek(rows: CaseRow[], capacity: number, now = Date.now()) {
     const cases = rows.filter(
       (r) =>
         !['completed', 'absent'].includes(r.queue_status || '') &&
-        r.office_work?.steps.some((s) => !s.done && s.due === date),
+        (r.office_work?.workflow?.deadline === date || r.office_work?.steps.some((s) => !s.done && s.due === date)),
     );
     return { date, cases, staff: Math.ceil(cases.length / capacity) };
   });
@@ -209,10 +231,8 @@ export function prioritize(rows: CaseRow[], waiting: Waiting[], idleHours: numbe
       const needsDecision = !closed && !(w?.edited && (w.next_action.trim() || w.steps.length));
       const due = closed
         ? undefined
-        : w?.steps
-            .filter((s) => !s.done && s.due)
-            .map((s) => s.due!)
-            .sort()[0];
+        : [w?.workflow?.deadline, ...(w?.steps || []).filter(s => !s.done).map(s => s.due)]
+            .filter((date): date is string => !!date).sort()[0];
       const days = due ? remaining(due, now) : null;
       const total = row.office_ledger.reduce((sum, e) => sum + (e.kind === 'charge' ? e.baisa : 0), 0);
       const paid = row.office_ledger.reduce((sum, e) => sum + (e.kind === 'payment' ? e.baisa : 0), 0);

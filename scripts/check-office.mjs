@@ -22,7 +22,11 @@ function lib(name) {
   );
   return result;
 }
-const { urgency, dueWeek } = lib('office');
+const { urgency, dueWeek, deadlineState, remaining } = lib('office');
+assert.deepEqual([null,19,10,3,0,-1,-3].map(n=>deadlineState(n)),[undefined,undefined,'near','urgent','today','late','critical']);
+assert.equal(deadlineState(-10,true),undefined);
+assert.equal(remaining('2026-12-27',Date.parse('2026-12-26T19:59:59Z')),1);
+assert.equal(remaining('2026-12-27',Date.parse('2026-12-26T20:00:00Z')),0);
 assert.deepEqual([null, -1, 0, 3, 4, 10, 11].map(urgency), [
   'normal',
   'late',
@@ -54,7 +58,7 @@ assert.equal(invoiceAdvance('٢٠٠٫٥'), 200500);
 assert.equal(invoiceAdvance(''), 0);
 assert.equal(invoiceAdvance('-2'), null);
 assert.equal(invoiceAdvance('1.2345'), null);
-const { statedDeadline, verifiedCharge, receiptAmount, toBaisa, prioritize, remaining } = lib('office');
+const { statedDeadline, verifiedCharge, receiptAmount, toBaisa, prioritize } = lib('office');
 assert.equal(statedDeadline('تا ۱۹ دسامبر ۲۰۲۶ وقت دارم'), '2026-12-19');
 assert.equal(statedDeadline('تا ۳۱ فوریه ۲۰۲۶'), null);
 assert.equal(verifiedCharge('هزینه ۲۰۰۰ ریال عمان است', '2.000'), null);
@@ -214,6 +218,83 @@ const board = prioritize(
 assert.equal(board.tasks[0].row.id, 'b');
 assert.equal(board.tasks[0].days, -1);
 assert.equal(board.tasks[0].balance, 1500000);
+{
+  const office=lib('office');
+  const billing=route('lib/office-billing',{'./office':office});
+  const text=(body,from_me=false)=>billing.financialProposal({kind:'text',body,from_me});
+  const hint=body=>billing.paymentHint({kind:'text',body,from_me:false});
+  for(const body of ['واریز کردم','پول رو زدم','واریز کردم لطفا چک کنید','تم الدفع','I transferred the money','۵۰ دلار واریز کردم'])
+    assert.equal(hint(body)?.amount,'',body);
+  for(const body of ['واریز نشده','فردا واریز می‌کنم','پرداخت شد؟','اگر واریز کردم','I have not paid','صد ریال هزینه دارد'])
+    assert.equal(hint(body),null,body);
+  assert.equal(billing.paymentHint({kind:'image',from_me:false,document_result:{kind:'receipt'}}).amount,'');
+  assert.equal(billing.paymentHint({kind:'text',from_me:true,body:'واریز کردم'}),null);
+  const sample={kind:'text',from_me:false,chat_key:'1',chat_phone:'1',sent_at:'2025-01-01T00:00:00Z'};
+  const pages=[Array.from({length:500},(_,i)=>({...sample,id:String(i),body:i===0?'واریز کردم':'واریز نشد'})),
+    [{...sample,id:'old',chat_key:'2',kind:'image',document_result:{kind:'receipt',amount:'۳۰۰',currency:'OMR'},office_links:{request_id:'abc'}},
+    {...sample,id:'skip',chat_key:'3',body:'واریز کردم'},
+    {...sample,id:'audio',kind:'voice',voice_text:'۱۰۰ ریال واریز کردم'}]];
+  const inbox=route('lib/payment-inbox',{'./office-billing':billing,
+    './blacklist':{getBlacklistKeys:async()=>new Set(['3']),isBlacklisted:()=>false},
+    './supabase':{supabase:{from(){return {select(){return this},eq(){return this},or(){return this},order(){return this},limit(){return {data:pages.shift()}}}}}}});
+  const signals=await inbox.paymentInbox(false);
+  assert.deepEqual(signals.map(m=>[m.id,m.caseId,m.amount]),[['0',null,null],['old','abc','300'],['audio',null,'100']]);
+  console.log('All-chat historical receipts, messages, voice, pagination and blacklist passed');
+  const quote=text('آقای رستمی، ثبت شرکت ۲٬۰۰۰ ریاله، ۵۰۰ ریال پیش‌پرداخت، بقیه بعد از صدور سجل تجاری',true);
+  assert.equal(quote.amount,'2000');
+  assert.equal(quote.advance,'500');
+  assert.equal(quote.kind,'charge');
+  assert.equal(billing.financialProposal({kind:'voice',from_me:true,voice_text:'هزینه ثبت شرکت دو هزار ریال و پانصد ریال پیش پرداخت'}).amount,'2000');
+  const payment=text('۳۰۰ ریال واریز کردم کد پیگیری TX-۱۲۳');
+  assert.equal(payment.kind,'payment');
+  assert.equal(payment.reference,'TX-123');
+  assert.equal(text('مبلغ ۳۰۰ ریال دریافت شد',true).kind,'payment');
+  assert.equal(text('دویست ریال پرداخت کردم').amount,'200');
+  assert.equal(text('I paid OMR 12.500').amount,'12.5');
+  for(const message of ['۲۰۰ ریال واریز نکردم','فردا ۲۰۰ ریال واریز می‌کنم','۲۰۰ دلار واریز کردم','۲۰۰ ریال واریز کردم؟','پیش پرداخت ۵۰۰ ریال','هزینه ۹۹ ریال','اگر ۱۰۰ ریال واریز شد','۱۰۰ ریال و ۲۰۰ ریال واریز کردم','۲۰۰ ریال ایران پرداخت کردم','واریز کردم ۱۲۳۴۵۶'])assert.equal(text(message),null,message);
+  const receipt=billing.financialProposal({kind:'image',from_me:false,document_result:{kind:'receipt',amount:'۲۰۰',currency:'OMR',reference:'ABC'}});
+  const financial={...row,office_ledger:[quote,receipt,payment].map(p=>({kind:p.kind,baisa:office.toBaisa(p.amount)}))};
+  const [result]=prioritize([financial],[],48,now).tasks;
+  assert.deepEqual([result.total,result.paid,result.balance],[2000000,500000,1500000]);
+  assert.equal(prioritize([{...row,office_ledger:[],office_links:[{proposal:payment}]}],[],48,now).tasks[0].paid,0);
+  const tables={
+    requests:{phone:'96891234567',created_at:'2026-12-10',description:'هزینه خدمت ۲۰۰۰ ریال'},
+    office_links:{proposal:null,dismissed:false},
+    whatsapp_messages:{body:'۳۰۰ ریال واریز کردم کد پیگیری TX-۱۲۳',kind:'text',from_me:false,sent_at:'2026-12-12'},
+  };
+  const entries=[];
+  const fake={from(name){return {
+    select(){return this},eq(){return this},is(){return this},order(){return this},
+    async range(){return {data:[{message_id:'text',...tables.office_links,whatsapp_messages:tables.whatsapp_messages}]}},
+    async maybeSingle(){return {data:{...tables[name]}}},
+    update(values){Object.assign(tables[name],values);return this},
+    async insert(values){assert.equal(name,'office_ledger');entries.push(values);return {error:null}},
+  }}};
+  const endpoint=route('app/api/office/route',{
+    '@/lib/office-billing':billing,'@/lib/office':office,
+    '@/lib/office-evidence':route('lib/office-evidence',{'./office':office,'./document-fields':lib('document-fields')}),
+    '@/lib/document-fields':lib('document-fields'),'@/lib/phone-key':lib('phone-key'),
+    '@/lib/supabase':{supabase:fake},'@/lib/office-data':{},'@/lib/storage':{},'@/lib/whatsapp':{},
+    '@/lib/blacklist':{getBlacklistKeys:async()=>new Set(),isBlacklisted:()=>false},
+    '@/lib/reports':{METHOD_LABELS:{bank_reza:'test'}},
+    '@/lib/auth-check':{verifyAdminAuth:async()=>({authorized:true,user:{email:'tester'}})},
+  });
+  const bill=await endpoint.GET(new Request('https://example.org/api/office?case=test&view=billing'));
+  assert.deepEqual((await bill.json()).map(s=>s.proposal.kind),['payment','charge']);
+  assert.equal(tables.office_links.proposal,null);
+  const post=confirmed=>endpoint.POST(new Request('https://example.org/api/office',{method:'POST',
+    body:JSON.stringify({id:'test',action:'ledger',source:'text',confirmed,kind:'payment',paymentMethod:'bank_reza',amount:'300',reference:'TX-۱۲۳'})}));
+  assert.notEqual((await post(false)).status,204);
+  assert.equal(entries.length,0);
+  assert.equal((await post(true)).status,204);
+  assert.equal(entries.length,1);
+  assert.equal(entries[0].baisa,300000);
+  assert.equal(entries[0].source_id,'text');
+  assert.equal(entries[0].reference,'TX123');
+  assert.equal(entries[0].receipt_digest,null);
+  console.log('Historical billing sources read-only and explicit text-payment approval passed');
+  console.log('Billing: Persian and English messages, quote, advance, OCR, confirmed totals and exclusions passed');
+}
 // Exercise the connector without network access or production credentials.
 {
   const notices = new Map();
@@ -369,6 +450,25 @@ try {
   );
   await db.exec(walkthrough);
   await db.exec(walkthrough);
+  const workflow = readFileSync(new URL('../supabase_migration_office_workflow.sql', import.meta.url),'utf8');
+  await db.exec(workflow);
+  await db.exec(workflow);
+  const merge = async (a,b) => (await db.query('select office_merge_steps($1,$2,$3) as plan',
+    [JSON.stringify(a),JSON.stringify(b),'mid'])).rows[0].plan;
+  const locked = {title:'manual',done:false,due:null,owner:'Ali',manual:true};
+  const automatic = {title:'automatic',done:false,due:null,manual:false};
+  const incoming = [locked,automatic,{title:'new'}].map(s=>({title:s.title,done:true,due:'2027-01-01'}));
+  const merged = await merge([locked,automatic],incoming);
+  assert.equal(merged[0].done,false);
+  assert.equal(merged[0].owner,'Ali');
+  assert.equal(merged[0].suggestion.done,true);
+  assert.equal(merged[1].done,true);
+  assert.equal(merged[1].due,'2027-01-01');
+  assert.equal(merged[2].manual,false);
+  assert.deepEqual(await merge(merged,[]),merged);
+  assert.equal((await merge([{title:'manual',done:false}],incoming))[0].done,false);
+  assert.deepEqual(await merge([automatic,automatic],[incoming[1]]),[automatic,automatic]);
+  console.log('Protected, legacy, automatic and ambiguous workflow steps passed');
   const first = await claim();
   assert.equal(first.id, 'new');
   assert.equal(await claim(), undefined);
@@ -403,6 +503,20 @@ try {
   assert.equal(inbox['91234567'].worth,'high');
   assert.equal((await db.query('select count(*)::int n from office_links')).rows[0].n, 2);
   assert.equal((await db.query('select office_metrics() as stats')).rows[0].stats.waiting.length, 1);
+  await db.exec('BEGIN');
+  await db.query('update office_work set steps=$1,edited=true,workflow=$2 where request_id=$3',
+    [JSON.stringify([locked,automatic]),JSON.stringify({lockNext:false,lockWorth:true,deadline:'2027-02-03'}),rid]);
+  await db.exec("insert into whatsapp_messages(id,chat_key,chat_phone,sent_at,kind,office_claim) values('merge','91234567','96891234567',now()+interval '2 seconds','text',gen_random_uuid())");
+  await db.query("select office_complete(office_claim,$1) from whatsapp_messages where id='merge'",
+    [JSON.stringify({...result,action:'continue',requestId:rid,steps:incoming,worth:'free',next:'Follow up'})]);
+  const applied = (await db.query('select * from office_work where request_id=$1',[rid])).rows[0];
+  assert.equal(applied.steps[0].suggestion.message,'merge');
+  assert.equal(applied.steps[0].done,false);
+  assert.equal(applied.steps[1].done,true);
+  assert.equal(applied.workflow.deadline,'2027-02-03');
+  assert.equal(applied.worth,'high');
+  assert.equal(applied.next_action,'Follow up');
+  await db.exec('ROLLBACK');
   const reviewSQL=readFileSync(new URL('../supabase_migration_office_review_resolution.sql',import.meta.url),'utf8');
   await db.exec("update requests set created_at=now()+interval '3 minutes'");
   await db.exec(reviewSQL);
@@ -464,6 +578,7 @@ try {
   );
   await db.exec(monitor);
   await db.exec(monitor);
+  await db.exec(workflow);
   await db.exec(`
     update whatsapp_messages set office_attempts=3,office_retry_at=now()-interval '1 second' where id='old';
     insert into whatsapp_messages(id,chat_key,chat_phone,sent_at,kind,media_path)
@@ -495,6 +610,10 @@ try {
     (await db.query("select office_reserve_alert($1,'sample') n", [batch])).rows[0].n;
   assert.equal(await reserve(), 1);
   assert.equal(await reserve(), 0);
+  await db.query('update office_work set workflow=$1 where request_id=$2',[JSON.stringify({deadline:'2020-01-02'}),rid]);
+  const finalBatch=JSON.stringify([{id:rid,due:'2020-01-02'}]);
+  assert.equal((await db.query("select office_reserve_alert($1,'final') n",[finalBatch])).rows[0].n,1);
+  assert.equal((await db.query("select office_reserve_alert($1,'again') n",[finalBatch])).rows[0].n,0);
   console.log('Retry stages, expiry, archive exclusion and duplicate alert protection passed');
   await db.exec("insert into phone_blacklist values('55555555')");
   const event = async () =>
@@ -534,6 +653,11 @@ try {
   await db.query("update office_invoice set advance=200000 where request_id=$1", [rid]);
   console.log('Office timeline, assignment, invoice numbering, event locks and ledger guard passed');
   assert.equal((await db.query('select * from car_transactions')).rows.length,0);
+  await db.exec('begin');
+  await db.query("update office_links set proposal=$1 where message_id='new'",[JSON.stringify({kind:'payment',medium:'text',amount:'300'})]);
+  await db.query("insert into office_ledger(request_id,kind,baisa,reference,source_id,actor,payment_method) values ($1,'payment',300000,'TX123','new','manager','bank_reza')",[rid]);
+  assert.equal(Number((await db.query('select amount from car_transactions')).rows[0].amount),300);
+  await db.exec('rollback');
   await pay();
   await assert.rejects(pay());
   const tx=(await db.query('select * from car_transactions')).rows;
