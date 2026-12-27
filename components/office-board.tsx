@@ -2,11 +2,12 @@
 import { CaseStage } from './case-replies';
 
 import { ReviewMessage } from './whatsapp-screen';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowRight, CircleDollarSign, Phone, RotateCw, Clock } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  officeSearch,
   deadlineState,
   workload,
   type MissedCall,
@@ -42,7 +43,7 @@ const priorityStyles = {
   high: 'border-r-gold text-gold',
   normal: 'border-r-slate-500 text-slate-400',
 };
-const badge = 'inline-flex w-fit max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold leading-4';
+const badge = 'inline-flex w-fit max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold leading-4';
 const muted = 'border-slate-400/25 bg-slate-400/5 text-slate-300';
 const digits = (n: number) => n.toLocaleString('fa-IR');
 function timing(days: number | null) {
@@ -72,8 +73,8 @@ function PriorityRow({ task, rank, known, open, expanded }: {
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5 @[670px]:grid @[670px]:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_minmax(120px,1fr)_minmax(125px,1fr)] @[670px]:gap-3">
           <span className="flex w-full min-w-0 flex-wrap items-center gap-x-2 @[670px]:block">
             <b className="block truncate text-sm font-black text-white" title={row.name}>{row.name || <bdi>{row.phone}</bdi>}</b>
-            <small className="block text-[10.5px] text-slate-400">{known ? 'مشتری قدیمی' : 'مشتری تازه'}</small>
-            {task.needsDecision && <small className="block font-bold text-red-300">نیازمند تصمیم</small>}
+            <small className="block text-xs text-slate-300">{known ? 'مشتری قدیمی' : 'مشتری تازه'}</small>
+            {task.needsDecision && <small className="block font-semibold text-slate-300">نیازمند تصمیم</small>}
             {task.reply && <small className="block text-gold">بی‌پاسخ</small>}
           </span>
           <span title={row.service_title} className="w-full text-xs font-bold leading-5 text-blue-300 [overflow-wrap:anywhere] @[670px]:line-clamp-2">{row.service_title}</span>
@@ -119,7 +120,7 @@ function Details({task,refresh}:{task:Task;refresh:()=>void}){
       <div hidden={finance}>
         {row.reply_stage && <CaseStage key={row.id+row.reply_stage} id={row.id} stage={row.reply_stage} refresh={refresh} />}
         {task.needsDecision && <p className="text-sm text-red-300">برای تعیین تکلیف، اقدام بعدی یا مراحل کار را تأیید و ذخیره کنید.</p>}
-        <CaseWorkspace id={row.id} phone={row.phone} stamp={row.office_work?.updated_at} links={row.office_links.length} />
+        <CaseWorkspace id={row.id} phone={row.phone} stamp={row.office_work?.updated_at} links={(row.linkCount??row.office_links.length)} />
       </div>
       {finance && <BillingCase task={task}/>}
     </div>
@@ -264,6 +265,53 @@ function Callbacks({ data, refresh }: { data: Dashboard; refresh: () => void }) 
   );
 }
 
+function ReviewQueue({onChat,revision}:{onChat:(contact:{name:string;phone:string})=>void;revision:Dashboard}){
+  const [page,setPage]=useState(1);
+  const [filter,choose]=useState('all');
+  const [reviewId,setReviewId]=useState('');
+  const [result,setResult]=useState<{total:number;items:NonNullable<Dashboard['review']>}>();
+  const [failed,setFailed]=useState(false);
+  const [retry,again]=useState(0);
+  useEffect(()=>{
+    const controller=new AbortController();
+    const {signal}=controller;
+    setFailed(false);
+    void fetch('/api/office?view=review&page='+page+'&review='+filter,{signal,cache:'no-store'})
+      .then(r=>{if(!r.ok)throw Error();return r.json()})
+      .then(data=>{
+        if(signal.aborted)return;
+        if(page>1&&!data.items.length){setPage(Math.max(1,Math.ceil(data.total/25)));return}
+        setResult(data)
+      }).catch(()=>{if(!signal.aborted)setFailed(true)});
+    return ()=>controller.abort();
+  },[filter,page,revision,retry]);
+  const change=(p:number)=>{setResult(undefined);setReviewId('');setPage(p)};
+  return <details className="rounded-xl border border-amber-200/20 p-3 text-sm">
+    <summary className="cursor-pointer text-amber-200">تعیین پرونده · {result?digits(result.total)+' پیام نیازمند بررسی':failed?'خطای دریافت':'در حال دریافت…'}</summary>
+    <div className="my-3 flex flex-wrap items-center gap-3">
+      <select aria-label="فیلتر پیام‌های نیازمند بررسی" className={input+' py-2'} value={filter} onChange={e=>{choose(e.target.value);change(1)}}>
+        <option value="all">همه پیام‌ها</option><option value="linked">بررسی اتصال</option>
+        <option value="free">بدون پرونده</option><option value="files">مدارک و تصاویر</option><option value="voice">صوتی</option>
+      </select>
+      {result&&result.total>25&&<>
+        <button className={action} disabled={page===1} onClick={()=>change(page-1)}>قبلی</button>
+        <span>صفحه {digits(page)} از {digits(Math.ceil(result.total/25))}</span>
+        <button className={action} disabled={page*25>=result.total} onClick={()=>change(page+1)}>بعدی</button>
+      </>}
+    </div>
+    {failed&&<button className="p-2 text-rose-300" onClick={()=>again(n=>n+1)}>خطای دریافت · تلاش دوباره</button>}
+        {result?.items.map(m=><div key={m.id} className="mt-2 border-t border-white/10">
+          <div className="flex flex-wrap items-center gap-3">
+            <button className="py-3 text-right" aria-expanded={reviewId===m.id} onClick={()=>setReviewId(reviewId===m.id?'':m.id)}>
+              {m.contact_name || m.chat_phone || m.chat_key} · {m.from_me?'دفتر':'مشتری'} · {new Date(m.sent_at).toLocaleString('fa-IR',{timeZone:'Asia/Muscat'})} · {m.linked?'بررسی زمان اتصال':m.kind==='image'||m.kind==='document'?'مدرک بدون پرونده':'بدون پرونده'} · {reviewId===m.id?'بستن':'بررسی پیام'}
+            </button>
+            <button className="text-emerald-200" onClick={()=>onChat({name:m.contact_name||'',phone:m.chat_phone||m.chat_key})}>گفتگوی کامل</button>
+          </div>
+          {reviewId===m.id && <ReviewMessage chatKey={m.chat_key} id={m.id} />}
+        </div>)}
+  </details>
+}
+
 export default function OfficeBoard({
   onChat,
   refreshRequests,
@@ -279,28 +327,35 @@ export default function OfficeBoard({
 }) {
   const [data, setData] = useState<Dashboard>();
   const [failed, setFailed] = useState(false);
-  const [reviewId,setReviewId] = useState('');
+  const [focus,setFocus]=useState('');
+  const [unlinkedLimit,setUnlinkedLimit]=useState(15);
   const [tab, setTab] = useState('today');
   const [opened, setOpened] = useState('');
   const [limit, setLimit] = useState(25);
   const [search, setSearch] = useState('');
+  const request=useRef<AbortController|null>(null);
   const load = useCallback(async () => {
+    request.current?.abort();
+    const {signal}=request.current=new AbortController();
     try {
-      const res = await fetch('/api/office', { cache: 'no-store' });
+      const res = await fetch('/api/office?compact=1', { cache: 'no-store',signal });
       if (!res.ok) throw new Error();
-      setData(await res.json());
+      const next=await res.json();
+      if(signal.aborted)return;
+      setData(next);
       setFailed(false);
     } catch {
-      setFailed(true);
+      if(!signal.aborted)setFailed(true);
     }
   }, []);
   useEffect(() => {
     void load();
     const id = setInterval(() => {
       if (!document.hidden) void load();
-    }, 60000);
+    }, 120000);
     window.addEventListener('office-changed', load);
     return () => {
+      request.current?.abort();
       clearInterval(id);
       window.removeEventListener('office-changed', load);
     };
@@ -323,26 +378,31 @@ export default function OfficeBoard({
     const k = phoneKey(r.phone);
     earliest.set(k, Math.min(earliest.get(k) ?? Infinity, Date.parse(r.created_at)));
   }
-  const visible = tasks
+  const matching = tasks
     .filter(
       (t) =>
         t.row.id === opened || tab === 'all' ||
         (tab === 'debt' ? t.balance > 0 : !t.closed),
     )
     .filter((t) =>
-      [
+      officeSearch([
         t.row.name,
         t.row.phone,
         t.row.service_title,
         t.row.office_invoice?.title,
         t.row.office_invoice ? 'AR-' + String(t.row.office_invoice.number).padStart(6, '0') : '',
       ]
-        .join(' ')
-        .includes(search),
+        .join(' ')).includes(officeSearch(search)),
     );
-  const unmatched = unassigned.filter(w => [w.name,w.phone].join(' ').includes(search));
-  const pending = visible.filter(t => t.needsDecision).length;
-  const unanswered = new Set(visible.filter(t => t.reply).map(t => phoneKey(t.row.phone))).size;
+  const unmatched=unassigned.filter(w=>officeSearch([w.name,w.phone].join(' ')).includes(officeSearch(search)));
+  const filters=[
+    {id:'late',label:'عقب‌افتاده',match:(t:Task)=>t.days!==null&&t.days<0},
+    {id:'today',label:'امروز',match:(t:Task)=>t.days===0},
+    {id:'decision',label:'نیازمند تصمیم',match:(t:Task)=>t.needsDecision},
+    {id:'reply',label:'پرونده بی‌پاسخ',match:(t:Task)=>t.reply},
+  ];
+  const active=filters.find(f=>f.id===focus);
+  const visible=active?matching.filter(active.match):matching;
   const shown = visible.slice(0,limit);
   const selected = visible.find(t=>t.row.id===opened);
   if(selected && !shown.includes(selected))shown.push(selected);
@@ -375,10 +435,12 @@ export default function OfficeBoard({
       <div className="flex flex-wrap items-center gap-3">
         {failed && <span role="alert" className="text-xs text-amber-200">به‌روزرسانی ناموفق بود. اطلاعات قبلی نمایش داده می‌شود.</span>}
         <h2 className="font-black">{('درخواست‌ها به ترتیب اولویت (' + digits(visible.length) + ')')}</h2>
-        {tab !== 'report' && <div className="flex flex-wrap gap-3 text-xs">
-          <span className="text-red-300">{digits(pending)} نیازمند تصمیم</span>
-          <span className="text-amber-300">{digits(visible.filter(t => t.days !== null && t.days <= 3).length)} فوری</span>
-          <span className="text-gold">{digits(unanswered)} مخاطب بی‌پاسخ</span>
+        {tab !== 'report' && <div className="grid w-full grid-cols-2 gap-2 sm:grid-cols-4">
+          {filters.map(f=><button type="button" key={f.id} aria-pressed={focus===f.id}
+            className="rounded-xl border border-white/15 p-3 text-sm text-white/85 aria-pressed:border-gold aria-pressed:text-gold"
+            onClick={()=>{setFocus(focus===f.id?'':f.id);setLimit(25)}}>
+            <b>{digits(matching.filter(f.match).length)}</b> {f.label}
+          </button>)}
         </div>}
         <button
           onClick={() => {
@@ -389,24 +451,8 @@ export default function OfficeBoard({
         >
           <RotateCw size={15} />
         </button>
-        <span className="text-xs text-red-200">
-          {digits(tasks.filter((t) => t.days !== null && t.days <= 3).length)} فوری
-        </span>
-        <span className="text-xs text-gold">{digits(data.metrics.waiting.length)} بی‌پاسخ</span>
       </div>
-      {data.review === null && <p className="text-xs text-amber-200">دریافت پیام‌های نیازمند بررسی انجام نشد.</p>}
-      {!!data.review?.length && <details className="rounded-xl border border-amber-200/20 p-3 text-xs">
-        <summary className="cursor-pointer text-amber-200">تعیین پرونده · {data.review.length} پیام نیازمند بررسی</summary>
-        {data.review.map(m=><div key={m.id} className="mt-2 border-t border-white/10">
-          <div className="flex flex-wrap items-center gap-3">
-            <button className="py-3 text-right" aria-expanded={reviewId===m.id} onClick={()=>setReviewId(reviewId===m.id?'':m.id)}>
-              {m.contact_name || m.chat_phone || m.chat_key} · {m.from_me?'دفتر':'مشتری'} · {new Date(m.sent_at).toLocaleString('fa-IR',{timeZone:'Asia/Muscat'})} · {m.linked?'بررسی زمان اتصال':m.kind==='image'||m.kind==='document'?'مدرک بدون پرونده':'بدون پرونده'} · {reviewId===m.id?'بستن':'بررسی پیام'}
-            </button>
-            <button className="text-emerald-200" onClick={()=>onChat({name:m.contact_name||'',phone:m.chat_phone||m.chat_key})}>گفتگوی کامل</button>
-          </div>
-          {reviewId===m.id && <ReviewMessage chatKey={m.chat_key} id={m.id} />}
-        </div>)}
-      </details>}
+      <ReviewQueue onChat={onChat} revision={data}/>
       {<Callbacks data={data} refresh={load} />}
       <div className="flex flex-wrap gap-2 text-xs">
         {Object.entries({
@@ -422,7 +468,7 @@ export default function OfficeBoard({
             onClick={() => {
               if(!allowCaseExit())return;
               setOpened('');
-              setTab(id);
+              setFocus('');setTab(id);
               setLimit(25);
             }}
           >
@@ -445,7 +491,7 @@ export default function OfficeBoard({
             capacity={data.casesPerDay}
             open={(id) => {
               setSearch('');
-              setTab('all');
+              setFocus('');setTab('all');
               setLimit(data.rows.length);
               setOpened(id);
               setTimeout(() => document.getElementById('case-' + id)?.scrollIntoView({ block: 'start' }), 70);
@@ -457,19 +503,23 @@ export default function OfficeBoard({
         <>
           {tab === 'today' && unmatched.length > 0 && (
             <details className="text-xs text-amber-200">
-              <summary className="cursor-pointer py-2">بی‌پاسخ بدون اتصال مشخص به پرونده ({unmatched.length})</summary>
-              {unmatched.map((w) => (
+              <summary className="cursor-pointer py-2">بی‌پاسخ بدون اتصال مشخص به پرونده ({digits(unmatched.length)})</summary>
+              {unmatched.slice(0,unlinkedLimit).map((w) => (
+                <div key={w.key} className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 py-2">
                 <a className="flex gap-2 py-2" href={'tel:' + w.phone.replace(/[^0-9+]/g, '')} key={w.key}>
                   <Phone size={14} />
                   {w.name || w.phone} ·{' '}
                   {new Date(w.since).toLocaleString('fa-IR', { timeZone: 'Asia/Muscat' })}
                 </a>
+                <button className="rounded-lg border border-gold/50 p-2 text-gold" onClick={()=>onChat({name:w.name||w.phone,phone:w.phone})}>گفتگو و تعیین پرونده</button>
+                </div>
               ))}
+              {unmatched.length>unlinkedLimit && <button className="p-3 text-gold" onClick={()=>setUnlinkedLimit(n=>n+25)}>نمایش بیشتر</button>}
             </details>
           )}
           {visible.length === 0 && <p className="text-xs text-white/60">پرونده‌ای یافت نشد.</p>}
           {!!shown.length && (
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 py-1 text-[11px]">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 py-1 text-xs">
               <span className="text-white/60">رنگ هر کار</span>
               <span className="flex items-center gap-1.5 text-[#ff9489]"><i className="size-2 rounded-sm bg-current"/>قرمز، وقت کم است</span>
               <span className="flex items-center gap-1.5 text-gold"><i className="size-2 rounded-sm bg-current"/>طلایی، ارزش بالا</span>

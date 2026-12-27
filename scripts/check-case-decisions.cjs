@@ -60,7 +60,9 @@ async function check() {
   assert.equal(byId.paid.balance, 0);
   for (const id of ['linked', 'closed', 'paid']) assert.equal(byId[id].needsDecision, false);
   for (const id of ['new', 'suggested', 'worthOnly']) assert.equal(byId[id].needsDecision, true);
-  assert.ok(byId.new.score > byId.older.score);
+  assert.ok(byId.older.score > byId.new.score);
+  assert.equal(office.officeSearch('AR-۱۲٣ '),'ar-123');
+  assert.equal(office.officeSearch('علي كيان'),'علیکیان');
   const unmatched = office.prioritize(data.rows.slice(1), waiting, 48, now);
   assert.deepEqual(unmatched.unassigned, waiting);
   assert.ok(unmatched.tasks.every(t => !t.reply));

@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Check, ChevronDown, Plus, MessageCircle } from 'lucide-react';
 import { toast } from 'sonner';
-import { day, deadlineState, labels, money, remaining, workSchema, type Work } from '@/lib/office';
+import { officeSearch, day, deadlineState, labels, money, remaining, workSchema, type Work } from '@/lib/office';
 import { phoneKey } from '@/lib/phone-key';
 import { CaseHistory } from './whatsapp-screen';
 import { Deadline } from './office-message';
@@ -65,6 +65,10 @@ function Overview({ work, finance }: Data) {
   const deadline = work?.workflow?.deadline;
   return (
     <section className={panel + ' mb-3 space-y-2 p-3'}>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <b className="break-words text-sky-200">اقدام بعدی · {work?.next_action?.trim()||current?.title||'هنوز تعیین نشده'}</b>
+        {current?.due&&<span>مهلت مرحله · <Deadline due={current.due}/></span>}
+      </div>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
         <span className="inline-flex items-center gap-2">
           <b>مهلت نهایی</b>
@@ -219,7 +223,7 @@ function Templates({ id, steps, append }: { id: string; steps: Step[]; append: (
   const [name, choose] = useState<string>('خدمت عمومی');
   const [busy, setBusy] = useState(false);
   const titles = (name === 'سوابق همین خدمت' ? past || [] : templates[name as keyof typeof templates]).filter(
-    (t) => !steps.some((s) => s.title === t),
+    (t) => !steps.some((s) => officeSearch(s.title) === officeSearch(t)),
   );
   async function suggest() {
     setBusy(true);
@@ -254,8 +258,8 @@ function Templates({ id, steps, append }: { id: string; steps: Step[]; append: (
         {busy ? 'در حال بررسی…' : 'پیشنهاد از پرونده‌های تکمیل‌شده این خدمت'}
       </button>
       <p>{titles.length ? titles.join(' · ') : 'مرحله تازه‌ای پیدا نشد.'}</p>
-      {steps.length + titles.length > 20 ? (
-        <p>حداکثر ۲۰ مرحله مجاز است.</p>
+      {steps.length + titles.length > 60 ? (
+        <p>حداکثر ۶۰ مرحله مجاز است.</p>
       ) : (
         !!titles.length && (
           <button
@@ -382,6 +386,13 @@ function Workflow({
           </button>
         )}
       </div>
+      {!dirty && work && !work.edited && (steps.length>0 || !!plan.next_action.trim()) && (
+        <button type="button" className="rounded-lg bg-gold px-3 py-2 font-bold text-slate-950"
+          onClick={()=>{
+            if(window.confirm('برنامه پیشنهادی بررسی شده است؟ مراحل و اقدام بعدی با تأیید شما ذخیره و در برابر تغییر خودکار محافظت می‌شوند.'))
+              void save({...plan,steps:steps.map(s=>({...s,manual:true})),workflow:plan.workflow?{...plan.workflow,lockNext:true,lockWorth:true}:undefined},work.updated_at)
+          }}>تأیید و محافظت از برنامه پیشنهادی</button>
+      )}
       {plan.next_action && (
         <p className="break-words text-white/75">
           <b className="text-gold">اقدام بعدی · </b>
@@ -670,7 +681,7 @@ function Workflow({
       <Templates id={id} steps={steps} append={(extra) => change({ steps: [...steps, ...extra] })} />
       <button
         type="button"
-        disabled={steps.length >= 20}
+        disabled={steps.length >= 60}
         className="flex w-full items-center justify-center gap-1 rounded-lg border border-gold/40 py-2 text-gold disabled:opacity-40"
         onClick={() => {
           change({

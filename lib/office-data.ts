@@ -55,6 +55,23 @@ export async function officeData() {
   return { rows, metrics, options: config.options };
 }
 
+export async function senderHealth() {
+  const key=process.env.D360_API_KEY?.trim()||process.env['360_DIALOG']?.trim();
+  if(!key)return null;
+  try {
+    const r=await fetch('https://waba-v2.360dialog.io/health_status',{
+      headers:{'D360-API-KEY':key},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(6000)
+    });
+    if(!r.ok)return null;
+    const h=(await r.json()).health_status;
+    return {
+      status:['AVAILABLE','LIMITED','BLOCKED'].includes(h?.can_send_message)?h.can_send_message:'UNKNOWN',
+      business:h?.entities?.some((e:{entity_type:string;can_send_message:string})=>e.entity_type==='BUSINESS'&&e.can_send_message==='LIMITED'),
+      phone:h?.entities?.some((e:{entity_type:string;can_send_message:string})=>e.entity_type==='PHONE_NUMBER'&&e.can_send_message==='LIMITED'),
+    };
+  } catch {return null}
+}
+
 export async function templateStatus(options: Options) {
   const key = process.env.D360_API_KEY?.trim() || process.env['360_DIALOG']?.trim();
   if (!key) return 'connector';
@@ -78,7 +95,9 @@ export async function templateStatus(options: Options) {
     if (status !== 'approved') return ['pending','rejected','paused','disabled'].includes(status) ? status : 'unknown';
     const content = match.components?.find((c: {type: string}) => c.type.toUpperCase() === 'BODY');
     const variables = String(content?.text || '').match(/{{[^{}]+}}/g) || [];
-    if (variables.length!==1 || variables[0]!=='{{1}}') return 'parameters';
+    const plain=options.template==='office_manager_notification_fa';
+    if(plain && String(match.category).toUpperCase()!=='UTILITY')return 'category';
+    if (!content || (plain ? variables.length!==0 : variables.length!==1 || variables[0]!=='{{1}}')) return 'parameters';
     for (const part of match.components) {
       if (part===content) continue;
       if (part.type?.toUpperCase()==='HEADER' && part.format?.toUpperCase()!=='TEXT') return 'parameters';
@@ -90,7 +109,7 @@ export async function templateStatus(options: Options) {
   }
 }
 
-type NoticeKind = 'payment' | 'stage' | 'near' | 'daily' | 'overdue' | 'test';
+type NoticeKind = 'reminder' | 'payment' | 'stage' | 'near' | 'daily' | 'overdue' | 'test';
 
 export async function notifyManager(
   options: Options,
@@ -107,7 +126,9 @@ export async function notifyManager(
         ? testRevision === undefined ? 'test-' + new Date().toISOString().slice(0, 16) : 'activation-' + testRevision
         : new Date(Date.now() + 14400000).toISOString().slice(0, 13);
   if (events) {
-    const { data, error } = await supabase.rpc('office_event_claim', {
+    const { data, error } = kind==='reminder'
+      ? await supabase.rpc('office_reminder_claim',{event_keys:events,notice_slot:slot})
+      : await supabase.rpc('office_event_claim', {
       event_kind: kind,
       event_keys: events,
       notice_slot: slot,
@@ -142,13 +163,16 @@ export async function notifyManager(
           type: 'template',
           template: {
             name: options.template,
-            language: { policy: 'deterministic', code: options.language },
-            components: [{ type: 'body', parameters: [{ type: 'text', text: summary.replace(/\s+/g,' ').trim() }] }],
+            language: { code: options.language },
+            components: options.template==='office_manager_notification_fa'?undefined:[{ type: 'body', parameters: [{ type: 'text', text: summary.replace(/\s+/g,' ').trim() }] }],
           },
         }),
       });
       const body = await sent.json().catch(() => null);
       const code = body?.error?.code;
+      if(!sent.ok && /^[A-Za-z0-9_-]{8,80}$/.test(body?.error?.fbtrace_id||'')){
+        console.warn('Manager notice rejected',code,body.error.fbtrace_id);
+      }
       if (sent.ok && typeof body?.messages?.[0]?.id === 'string') {
         id = body.messages[0].id;
         errorCode = null;
@@ -174,23 +198,33 @@ export async function activateAlerts(options: Options, revision: number, manual=
   if (!options.pendingAlerts || options.alerts || !options.manager || !options.template) return;
   const lookup = async (key:string) => {
     const {data,error} = await supabase.from('office_notices')
-      .select('status,error_code,provider_id').eq('slot','activation-' + key).maybeSingle();
+      .select('status,error_code,provider_id,created_at').eq('slot','activation-' + key).maybeSingle();
     if (error) throw new Error('activation status');
     return data;
   };
   let slot = String(revision);
   let data = await lookup(slot);
-  // Retry only the prior rejected payload, never a send with uncertain delivery.
+  // Follow legacy activation slots. Never automatically resend a failed test.
   if (data?.status === 'failed' && data.error_code === 'WA 100' && !data.provider_id) {
     slot += '-v2';
     data = await lookup(slot);
+    if (!data && !manual) return;
   }
   // A successful test requested in Settings must also unlock the same revision.
   // Never resend an accepted test, even if a delivery webhook is delayed.
-  if (data?.status==='failed' && data.error_code!=='network') {
+  if (data?.status==='failed' && !data.provider_id && /^(WA [0-9]+|HTTP 4[0-9]{2}|connector)/.test(data.error_code || '')) {
     slot += '-manual';
     data = await lookup(slot);
     if (!data && !manual) return;
+  }
+  // Only retry a definitive rejection on explicit request. A timeout may already have delivered.
+  const base = slot;
+  for (let attempt=1; data?.status==='failed' && attempt<=8; attempt++) {
+    if (data.provider_id || !/^(WA [0-9]+|HTTP 4[0-9]{2}|connector)/.test(data.error_code || '')) return;
+    if (data.created_at && Date.now()-Date.parse(data.created_at)<60000) return;
+    slot=base+'-r'+attempt;
+    data=await lookup(slot);
+    if(!data && !manual) return;
   }
   if (!data) {
     if (await templateStatus(options) !== 'approved') return;
@@ -254,6 +288,18 @@ export async function digest() {
         if (!s.done && s.due && s.due >= todayKey && s.due <= day(Date.now() + options.leadDays * 86400000))
           events.near.push(JSON.stringify([row.id, s.title, s.due]));
       }
+  }
+  if(options.template==='office_manager_notification_fa'){
+    // All causes share one static message. Reserve the entire batch once, including concurrent cron runs.
+    const keys=Object.entries(events).flatMap(([kind,items])=>items.map(item=>kind+':'+item));
+    if(options.overdueAlerts)for(const {row} of open){
+      for(const step of withDeadline(row)){
+        if(!step.done&&step.due&&step.due<todayKey)keys.push(JSON.stringify(['overdue',row.id,step.due]));
+      }
+    }
+    if(scheduled&&(hour===options.hour||urgent||debts||stalled||count))keys.push('daily:'+todayKey+':'+hour);
+    if(keys.length)await notifyManager(options,'reminder','',undefined,keys);
+    return;
   }
   const titles = { stage: 'شروع مرحله', near: 'نزدیک شدن مهلت', payment: 'وصول تأییدشده' };
   for (const kind of ['stage', 'near', 'payment'] as const)

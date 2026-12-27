@@ -166,7 +166,12 @@ function ProofRow({
             </a>
           )}
           <p className="text-white/85">{doc.summary}</p>
-          <dl className="text-[11px]">
+          {!p.checked && <p className="text-xs text-amber-200">
+            {doc.kind==='unreadable'?'خواندن قابل اتکا نیست. اصل فایل را بررسی کنید.':
+              doc.notes?'تحلیل دارای ابهام است. نکات مدرک را پیش از تأیید بخوانید.':
+              'اطلاعات استخراج‌شده هنوز توسط کارمند تأیید نشده است.'}
+          </p>}
+          <dl className="text-xs">
             {(Object.keys(documentLabels) as (keyof typeof documentLabels)[]).map(
               (k) =>
                 doc[k] && (

@@ -6,7 +6,7 @@ import OfficePush from './office-push';
 import OfficeMonitor from './office-monitor';
 import { toast } from 'sonner';
 import { confirmDialog } from './confirm-dialog';
-import type { Options } from '@/lib/office';
+import { officeSearch, type Options } from '@/lib/office';
 
 type Config = { since: string | null; options: Options; revision: number };
 const style = 'mt-1 block w-full min-w-0 rounded-lg border border-white/15 bg-[#07111f] p-2 text-white';
@@ -90,14 +90,18 @@ export default function OfficeSettings({alertsOnly=false}:{alertsOnly?:boolean}=
       disabled={busy}
       className="min-w-0 space-y-4 rounded-2xl border border-white/10 bg-[#0b172a] p-4 text-xs leading-6"
     >
+      <datalist id="office-templates">
+        <option value="office_daily_summary">گزارش آماری</option>
+        <option value="office_manager_notification_fa">یادآوری ثابت</option>
+      </datalist>
       {alertsOnly ? <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-black text-gold">واتساپ خصوصی مدیر</h3>
           <span className={'rounded-full border border-current/30 px-3 '+(o.alerts?'text-emerald-300':'text-amber-200')}>
-            {dirty?'ذخیره نشده':o.alerts?'ارسال فعال':o.pendingAlerts?'در انتظار تأیید قالب و تحویل آزمایش':'ارسال خاموش'}
+            {dirty?'ذخیره نشده':o.alerts?'ارسال فعال':o.pendingAlerts?'ارسال غیرفعال تا تحویل آزمایش':'ارسال خاموش'}
           </span>
         </div>
-        <p className="text-white/70">فقط تعداد و نوع هشدار به شماره مدیر ارسال می‌شود. مشتری پیامی دریافت نمی‌کند.</p>
+        <p className="text-white/70">{o.template==='office_manager_notification_fa'?'اعلان ثابت با لینک پنل فقط به مدیر ارسال می‌شود.':'فقط تعداد و نوع هشدار به مدیر ارسال می‌شود.'} مشتری پیامی دریافت نمی‌کند.</p>
         <p className="text-white/60">برای دسترسی سریع در برنامه واتساپ، گفتگوی دفتر را روی گوشی خود سنجاق کنید.</p>
       </div> : <>
       <h3 className="font-black text-gold">پیگیری و گزارش دفتر</h3>
@@ -169,7 +173,7 @@ export default function OfficeSettings({alertsOnly=false}:{alertsOnly?:boolean}=
       {o.pendingAlerts && <p className="text-amber-200">تا تحویل پیام آزمایشی، گزارش‌ها خاموش می‌مانند. ذخیره دوباره تنظیمات، یک آزمایش تازه برنامه‌ریزی می‌کند.</p>}
       <p className="text-white/70">
         گزارش روزانه فقط شامل تعداد کارهاست. در صورت نیاز، یادآوری دوم شش ساعت بعد، حداکثر تا ساعت ۲۰ ارسال
-        می‌شود. قالب تأییدشده باید یک متغیر متنی در بدنه داشته باشد.
+        می‌شود. قالب گزارش یک متغیر دارد. قالب یادآوری ثابت فقط لینک پنل را ارسال می‌کند.
       </p>
       <fieldset disabled={!o.alerts && !o.pendingAlerts} className="grid gap-2 rounded-xl disabled:opacity-60">
         {(
@@ -231,7 +235,7 @@ export default function OfficeSettings({alertsOnly=false}:{alertsOnly?:boolean}=
             type="tel"
             className={style}
             value={o.manager}
-            onChange={(e) => update({ manager: e.target.value.replace(/[^0-9]/g, '') })}
+            onChange={(e) => update({ manager: officeSearch(e.target.value).replace(/[^0-9]/g, '') })}
           />
         </label>
         <label>
@@ -239,8 +243,9 @@ export default function OfficeSettings({alertsOnly=false}:{alertsOnly?:boolean}=
           <input
             dir="ltr"
             className={style}
+            list="office-templates"
             value={o.template}
-            onChange={(e) => update({ template: e.target.value })}
+            onChange={(e) => update({ template: e.target.value.trim() })}
           />
         </label>
         <label>

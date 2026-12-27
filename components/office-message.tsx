@@ -15,6 +15,7 @@ function describe(field: string, value: Value) {
   return field === 'worth' ? labels[value as Work['worth']] : value;
 }
 export type Insight = {
+  deadline?: string | null;
   transfers?: {at: string; from: string | null; to: string; created: boolean}[] | null;
   id: string | null;
   title: string | null;
@@ -48,7 +49,9 @@ export function messageSubject(info?: Insight) {
 
 export function closest(info?: Insight) {
   const steps = info?.id ? info.steps : messageSubject(info) ? info?.insight?.steps : null;
-  return steps?.filter(s => !s.done && s.due).map(s => s.due!).sort()[0];
+  const dates=steps?.filter(s=>!s.done&&s.due).map(s=>s.due!)||[];
+  if(info?.id&&info.deadline)dates.push(info.deadline);
+  return dates.sort()[0];
 }
 
 const dateFormat = new Intl.DateTimeFormat('fa-IR', { day: 'numeric', month: 'long', timeZone: 'Asia/Muscat' });
@@ -160,7 +163,7 @@ export function OfficeMessage({
     }
   }
   return (
-    <section aria-label="وضعیت پیام" className="mt-2 rounded-xl border border-sky-300/20 bg-slate-950/60 px-2.5 py-2 text-[11px] leading-5 [overflow-wrap:anywhere]">
+    <section aria-label="وضعیت پیام" className="mt-2 rounded-xl border border-sky-300/20 bg-slate-950/60 px-2.5 py-2 text-xs leading-5 [overflow-wrap:anywhere]">
       {!inHistory && service && (
         <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="inline-flex min-w-0 items-center gap-1 font-bold text-sky-200">
@@ -180,7 +183,7 @@ export function OfficeMessage({
         </button>}
       </div>
       <details className="mt-1 border-t border-white/10 pt-1">
-        <summary className="cursor-pointer font-bold text-gold">تغییرات پرونده</summary>
+        <summary className="cursor-pointer font-bold text-gold">{info.id?'تغییرات پرونده':'تعیین پرونده · اتصال یا ایجاد'}</summary>
         {!info.manual && snapshot?.review && <div className="rounded-lg bg-amber-400/10 p-2 text-amber-100">
           {snapshot.review === 'chronology' && <p>این پیام قبل از ایجاد پرونده ارسال شده است. ارتباط آن را بررسی کنید.</p>}
           {!info.id && receipt ? <p>برای بررسی مالی، پروندهٔ رسید را تعیین کنید.</p> :

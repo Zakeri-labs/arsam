@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { FilePlus2, MessageCircle, ReceiptText, RefreshCw, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
-import { toBaisa, type Proposal, type prioritize } from '@/lib/office';
+import { officeSearch, toBaisa, type Proposal, type prioritize } from '@/lib/office';
 import { METHOD_LABELS } from '@/lib/reports';
 import { referenceKey } from '@/lib/office-evidence';
 import type { BillingSource } from '@/lib/office-billing';
@@ -49,6 +49,9 @@ export function BillingDesk({
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [pick, setPick] = useState(false);
+  const [limit,more]=useState(25);
+  useEffect(()=>more(25),[filter,search,pick]);
+  const totals=tasks.reduce((a,t)=>[a[0]+t.total,a[1]+t.paid,a[2]+Math.max(0,t.balance),a[3]+Math.max(0,-t.balance)],[0,0,0,0]);
   const sorted = [...tasks].sort(
     (a, b) =>
       Number(pending(b)) - Number(pending(a)) ||
@@ -66,16 +69,14 @@ export function BillingDesk({
           : filter === 'new'
             ? !t.row.office_invoice
             : true) &&
-      [
+      officeSearch([
         t.row.name,
         t.row.phone,
         t.row.service_title,
         t.row.office_invoice?.title,
         t.row.office_invoice ? 'AR-' + String(t.row.office_invoice.number).padStart(6, '0') : '',
       ]
-        .join(' ')
-        .toLowerCase()
-        .includes(search.trim().toLowerCase()),
+        .join(' ')).includes(officeSearch(search)),
   );
 
   return (
@@ -135,6 +136,14 @@ export function BillingDesk({
             صورتحساب جدید
           </button>
         </div>
+        <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+          {['خدمات تأییدشده','دریافتی','مطالبات','بستانکاری مشتریان'].map((label,i)=>
+            <div key={label} className="rounded-xl bg-white/5 p-3">
+              <dt className="text-white/75">{label}</dt>
+              <dd className="break-words text-sm font-bold">{fa(totals[i])} ریال عمان</dd>
+            </div>)}
+        </dl>
+        <p className="text-white/60">جمع همه پرونده‌ها بر اساس ثبت‌های قطعی دفتر</p>
         {failed && (
           <p className="text-amber-200">به‌روزرسانی ناموفق بود. داده‌های قبلی نمایش داده می‌شوند.</p>
         )}
@@ -166,7 +175,7 @@ export function BillingDesk({
             </div>
             <div className="max-h-64 overflow-y-auto">
               {!matches.length && <p>پرونده‌ای پیدا نشد.</p>}
-              {matches.map((t) => (
+              {matches.slice(0,limit).map((t) => (
                 <button
                   key={t.row.id}
                   type="button"
@@ -188,6 +197,7 @@ export function BillingDesk({
                   </span>
                 </button>
               ))}
+              {limit<matches.length&&<button type="button" className={action} onClick={()=>more(n=>n+25)}>نمایش بیشتر · {matches.length.toLocaleString('fa-IR')} پرونده</button>}
             </div>
           </div>
         )}
@@ -241,7 +251,7 @@ export function BillingCase({ task, onChat }: { task: Task; onChat?: () => void 
       controller.abort();
       window.removeEventListener('billing-refresh', refreshSources);
     };
-  }, [row.id, row.office_links.length, row.office_ledger.length, version]);
+  }, [row.id, (row.linkCount??row.office_links.length), row.office_ledger.length, version]);
   const linked = (s: BillingSource) =>
     row.office_ledger.find((e) =>
       s.id ? e.source_id === s.id : e.kind === 'charge' && e.reference === s.chargeRef,

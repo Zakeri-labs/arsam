@@ -323,7 +323,8 @@ assert.equal(board.tasks[0].balance, 1500000);
   const mock = async (_, req) => {
     const payload = JSON.parse(req.body);
     assert.equal(payload.to, '96800000000');
-    assert.equal(payload.template.components[0].parameters.length, 1);
+    if(payload.template.name==='office_manager_notification_fa') assert.equal(payload.template.components,undefined);
+    else assert.equal(payload.template.components[0].parameters.length, 1);
     calls++;
     return calls === 2
       ? Response.json({ error: { code: 132001 } }, { status: 400 })
@@ -342,6 +343,8 @@ assert.equal(board.tasks[0].balance, 1500000);
   assert.equal([...notices.values()][1].error_code, 'WA 132001');
   assert.equal(await api.notifyManager(options, 'overdue', '', [{ id: 'b', due: '2020-01-01' }]), false);
   assert.equal(calls, 2);
+  assert.equal(await api.notifyManager({...options,template:'office_manager_notification_fa'},'test','unused',undefined,undefined,42),true);
+  assert.equal(calls,3);
 }
 {
   const api = {};
@@ -386,6 +389,8 @@ assert.equal(board.tasks[0].balance, 1500000);
   table.eq=(column,value)=>{if(column==='slot')lookup=value;return table;};
   table.maybeSingle=async()=>({data:lookup==='activation-7'?failed:state});
   await api.activateAlerts(options,7);
+  assert.equal(sent,1);
+  await api.activateAlerts(options,7,true);
   assert.equal(sent,2);
   assert.equal(lookup,'activation-7-v2');
   state=failed;
@@ -400,7 +405,15 @@ assert.equal(board.tasks[0].balance, 1500000);
   await api.activateAlerts(options,7,true);
   assert.equal(sent,3);
   assert.equal(saved,undefined);
-  attempts.get('activation-7-v2-manual').status='read';
+  attempts.set('activation-7-v2-manual',{...failed,error_code:'network'});
+  await api.activateAlerts(options,7,true);
+  assert.equal(sent,3);
+  attempts.set('activation-7-v2-manual',failed);
+  await api.activateAlerts(options,7);
+  assert.equal(sent,3);
+  await api.activateAlerts(options,7,true);
+  assert.equal(sent,4);
+  attempts.get('activation-7-v2-manual-r1').status='read';
   await api.activateAlerts(options,7);
   assert.equal(saved.office_options.alerts,true);
   console.log('Approval, revision, duplicate and delivery checks passed without sending');
@@ -498,9 +511,24 @@ try {
   assert.deepEqual(info.items.next.insight.changes, {next_action: {before: 'Call', after: 'Visit'}});
   assert.equal(info.items.new.previous, false);
   assert.equal(info.items.next.previous, true);
+  const queueSQL=readFileSync(new URL('../supabase_migration_office_queue.sql',import.meta.url),'utf8');
+  await db.exec(queueSQL);
+  await db.exec(queueSQL);
+  const mediaPage=(await db.query("select office_media_page(1,'all','') as page")).rows[0].page;
+  assert.ok(Array.isArray(mediaPage.items)&&mediaPage.items.length<=25);
+  const queue=(await db.query("select office_review_page(1,'all') as page")).rows[0].page;
+  assert.ok(Array.isArray(queue.items) && queue.items.length<=25);
   const inbox=(await db.query("select office_inbox(array['91234567']) as summary")).rows[0].summary;
   assert.equal(inbox['91234567'].title,'Visa');
   assert.equal(inbox['91234567'].worth,'high');
+  await db.exec('BEGIN');
+  await db.query("update office_work set workflow=$1, steps='[]' where request_id=$2",[JSON.stringify({deadline:'2026-12-29'}),rid]);
+  await db.exec(readFileSync(new URL('../supabase_migration_office_thread_deadline.sql',import.meta.url),'utf8'));
+  const detail=(await db.query("select office_thread('91234567',array['next']) as page")).rows[0].page;
+  assert.equal(detail.items.next.deadline,'2026-12-29');
+  const finalDate=(await db.query("select office_inbox(array['91234567']) as summary")).rows[0].summary;
+  assert.equal(finalDate['91234567'].due,'2026-12-29');
+  await db.exec('ROLLBACK');
   assert.equal((await db.query('select count(*)::int n from office_links')).rows[0].n, 2);
   assert.equal((await db.query('select office_metrics() as stats')).rows[0].stats.waiting.length, 1);
   await db.exec('BEGIN');
@@ -578,6 +606,12 @@ try {
   );
   await db.exec(monitor);
   await db.exec(monitor);
+  await db.exec(readFileSync(new URL('../supabase_migration_office_manager_reminder.sql',import.meta.url),'utf8'));
+  await db.exec('BEGIN');
+  const reserveReminder=async slot=>(await db.query("select office_reminder_claim(array['a','b','a'],$1) as n",[slot])).rows[0].n;
+  assert.equal(await reserveReminder('one'),2);
+  assert.equal(await reserveReminder('two'),0);
+  await db.exec('ROLLBACK');
   await db.exec(workflow);
   await db.exec(`
     update whatsapp_messages set office_attempts=3,office_retry_at=now()-interval '1 second' where id='old';

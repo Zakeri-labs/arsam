@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { phoneKey } from './phone-key';
 
+export function officeSearch(value:string) {
+  return value.normalize('NFKC').toLowerCase().replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776))
+    .replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/ي/g,'ی').replace(/ك/g,'ک')
+    .replace(/[\s\u200c]+/g,'');
+}
+
 export const optionsSchema = z
   .object({
     manager: z
@@ -61,7 +67,7 @@ export const workSchema = z.object({
   next_action: z.string().max(500),
   steps: z
     .array(managedStep)
-    .max(20)
+    .max(60)
     .refine((steps) => steps.every((s) => !s.start || !s.due || s.start <= s.due)),
   worth: worthSchema,
 });
@@ -192,6 +198,7 @@ export type CaseRow = {
   office_work: Work | null;
   // Set server-side only for an incoming message linked to this case in the current turn.
   waitingSince?: string;
+  linkCount?: number;
   office_ledger: Entry[];
   office_links: { message_id: string; proposal: Proposal | null; dismissed: boolean }[];
 };
@@ -239,12 +246,9 @@ export function prioritize(rows: CaseRow[], waiting: Waiting[], idleHours: numbe
       const balance = total - paid;
       const idle = !closed && now - Date.parse(w?.updated_at || row.created_at) >= idleHours * 3600000;
       const score =
-        (days === null
-          ? 0
-          : days <= 0
-            ? 10000 - days
-            : Math.max(0, 11 - days) * 200 + (days <= 3 ? 1000 : 0)) +
-        (needsDecision ? 12000 : 0) +
+        (days === null ? 0 : days < 0 ? 30000-days : days === 0 ? 20000 :
+          days<=3 ? 10000-days*1000 : Math.max(0,11-days)*100) +
+        (needsDecision ? 1200 : 0) +
         (reply ? 500 : 0) +
         (idle ? 100 : 0) +
         (w?.worth === 'high' ? 80 : 0) +

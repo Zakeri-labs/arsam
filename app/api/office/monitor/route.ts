@@ -1,13 +1,13 @@
 import { requireSuperadmin } from '@/lib/auth-check';
 import { supabase } from '@/lib/supabase';
 import { officeConfig } from '@/lib/office-analysis';
-import { activateAlerts, notifyManager, templateStatus } from '@/lib/office-data';
+import { activateAlerts, notifyManager, templateStatus, senderHealth } from '@/lib/office-data';
 import { z } from 'zod';
 
 export async function GET() {
   const { denied } = await requireSuperadmin();
   if (denied) return denied;
-  const [usage, history, failed, template, calls] = await Promise.all([
+  const [usage, history, failed, template, calls, health] = await Promise.all([
     supabase.rpc('office_usage_report'),
     supabase
       .from('office_notices')
@@ -22,6 +22,7 @@ export async function GET() {
     officeConfig().then(config => templateStatus(config.options)),
     supabase.from('office_calls').select('occurred_at').not('external_id', 'is', null)
       .order('occurred_at', { ascending: false }).limit(1).maybeSingle(),
+    senderHealth(),
   ]);
   if (history.error || failed.error) return new Response(null, { status: 503 });
   const ids = (failed.data || []).filter((x) => x.stage === 'analysis').map((x) => x.id);
@@ -31,6 +32,7 @@ export async function GET() {
   return Response.json(
     {
       templateStatus: template,
+      health,
       lastCall: calls.data?.occurred_at ?? null,
       usage: usage.data,
       history: history.data,

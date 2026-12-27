@@ -83,6 +83,7 @@ export function OfficeAlerts({
             </button>
           ))}
         </div>
+        <p className="text-sm text-white/75">{visible.length.toLocaleString('fa-IR')} مهلت در {new Set(visible.map(e=>e.row.id)).size.toLocaleString('fa-IR')} پرونده</p>
         {!visible.length && (
           <p className="text-white/60">در این بازه مرحله یا پروندهٔ باز با مهلت مشخص ندارید.</p>
         )}

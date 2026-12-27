@@ -6,10 +6,14 @@ import { confirmDialog } from './confirm-dialog';
 import type { Options } from '@/lib/office';
 
 const labels: Record<string, string> = {
+  schema: 'ساختار پاسخ تحلیل نامعتبر است',
+  output: 'پاسخ تحلیل کامل نشده',
+  timeout: 'زمان پردازش تمام شد',
   voice: 'تبدیل ویس',
   document: 'تحلیل مدرک',
   analysis: 'تحلیل گفتگو',
   daily: 'گزارش دفتر',
+  reminder: 'یادآوری تجمیعی دفتر',
   stage: 'شروع مرحله',
   near: 'نزدیک شدن مهلت',
   payment: 'دریافت وجه',
@@ -34,7 +38,8 @@ type Failure = {
   sent_at: string;
 };
 const templateLabels: Record<string, string> = {
-  approved: 'تأییدشده با یک متغیر',
+  approved: 'تأییدشده',
+  category: 'قالب یادآوری باید در دسته خدماتی تأیید شود',
   pending: 'در انتظار تأیید واتساپ',
   rejected: 'رد شده',
   disabled: 'غیرفعال',
@@ -49,6 +54,7 @@ const templateLabels: Record<string, string> = {
 };
 type Report = {
   templateStatus: string;
+  health?: {status:string;phone:boolean;business:boolean}|null;
   lastCall: string | null;
   usage?:
     | {
@@ -82,6 +88,9 @@ export default function OfficeMonitor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const o = config.options;
+  const lastTest=data?.history.find(h=>h.kind==='test' && (h.slot==='activation-'+config.revision || h.slot.startsWith('activation-'+config.revision+'-')));
+  const waiting=lastTest && !['failed','delivered','read'].includes(lastTest.status);
+  const uncertain=lastTest?.error_code==='network' || lastTest?.error_code?.startsWith('HTTP 5');
   const load = useCallback(async () => {
     setBusy(true);
     try {
@@ -97,7 +106,12 @@ export default function OfficeMonitor({
   }, []);
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load,config.revision]);
+  useEffect(()=>{
+    if(!o.pendingAlerts || !waiting)return;
+    const timer=setInterval(()=>{if(!document.hidden)void load()},30000);
+    return ()=>clearInterval(timer);
+  },[o.pendingAlerts,waiting,load]);
   async function act(f?: Failure) {
     if (
       !(await confirmDialog({
@@ -146,11 +160,20 @@ export default function OfficeMonitor({
   }
   return (
     <div className="space-y-3 border-t border-white/10 pt-4">
+      {o.pendingAlerts && lastTest && <div role="status" className="rounded-xl bg-white/5 p-3 text-sm">
+        <p>آخرین آزمایش همین تنظیمات · {date(lastTest.created_at)}</p>
+        <p className={lastTest.status==='failed'?'text-rose-300':'text-amber-200'}>
+          {uncertain?'تحویل نامشخص است. پیش از تلاش دوباره سوابق سرویس را بررسی کنید.':
+            lastTest.status==='failed' ? 'ارسال ناموفق · '+(labels[lastTest.error_code||'']||lastTest.error_code||'خطای سرویس'):
+            waiting?'پیام هنوز تحویل نشده است. ارسال تکراری متوقف است.':'تحویل تأیید شد. برای بررسی فعال‌سازی، تنظیمات را تازه کنید.'}
+        </p>
+        {lastTest.error_code?.startsWith('WA 100') && <p>واتساپ درخواست ارسال را رد کرد. مشخصات فرستنده، گیرنده و متغیر قالب را بررسی کنید.</p>}
+      </div>}
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           className={button}
-          disabled={busy || dirty || !o.manager || !o.template || data?.templateStatus !== 'approved'}
+          disabled={busy || dirty || !!(o.pendingAlerts && (waiting || uncertain)) || !o.manager || !o.template || data?.templateStatus !== 'approved'}
           onClick={() => act()}
         >
           ارسال پیام آزمایشی به مدیر
@@ -169,6 +192,8 @@ export default function OfficeMonitor({
       )}
       {data && (
         <>
+          {data.health?.status==='LIMITED'&&<p className="text-amber-200">سرویس ارسال محدود است. {data.health.business&&'وضعیت تأیید کسب‌وکار را بررسی کنید. '}{data.health.phone&&'وضعیت شماره و نام نمایشی را بررسی کنید.'}</p>}
+          {data.health?.status==='BLOCKED'&&<p role="alert">ارسال از سوی سرویس مسدود شده است.</p>}
           <p>قالب ذخیره‌شده مدیر · {templateLabels[data.templateStatus] || data.templateStatus}</p>
           {!alertsOnly&&<>
           <p>آخرین تماس بی‌پاسخ خودکار · {data.lastCall ? date(data.lastCall) : 'هنوز تماسی دریافت نشده است'}</p>
@@ -206,7 +231,7 @@ export default function OfficeMonitor({
               >
                 <span>
                   {labels[f.stage]} · شماره منتهی به {f.suffix} · {date(f.sent_at)}{' '}
-                  {f.reason && <bdi> · {f.reason}</bdi>}
+                  {f.reason && <bdi> · {labels[f.reason]||f.reason}</bdi>}
                 </span>
                 <button type="button" className={button} disabled={busy || error} onClick={() => act(f)}>
                   تلاش مجدد
