@@ -115,6 +115,7 @@ export function financialProposal(m: FinancialMessage): Proposal | null {
 }
 
 export type PaymentSignal = {
+  state?: 'queue'|'failed'|'unsupported'|'archive';
   id: string;
   chatKey: string;
   phone: string;

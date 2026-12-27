@@ -19,6 +19,8 @@ const tabs = {
   receipts: 'رسیدهای خوانده‌شده',
   pending: 'نیازمند بررسی',
   free: 'بدون پرونده',
+  ready: 'دارای مبلغ و پرونده',
+  unknown: 'مبلغ نامشخص',
   posted: 'ثبت‌شده',
   files: 'پیوست‌های بررسی‌نشده',
 };
@@ -38,6 +40,12 @@ export function PaymentInbox({ tasks, openCase }: { tasks: Task[]; openCase: (id
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const files = tab === 'files';
+  const [page,setPage]=useState(1);
+  const [state,chooseState]=useState('all');
+  const [counts,setCounts]=useState<Record<string,number>>({});
+  const [total,setTotal]=useState(0);
+  const query=files?search:'';
+  const states: Record<string,string>={failed:'ناموفق',queue:'در صف یا در حال پردازش',archive:'پیش از شروع تحلیل',unsupported:'قالب پشتیبانی‌نشده'};
   useEffect(() => {
     let controller: AbortController | undefined;
     async function load() {
@@ -45,14 +53,20 @@ export function PaymentInbox({ tasks, openCase }: { tasks: Task[]; openCase: (id
       const { signal } = (controller = new AbortController());
       setLoading(true);
       try {
-        const res = await fetch('/api/office/payments' + (files ? '?unread=1' : ''), {
+        const params=new URLSearchParams({unread:'1',page:String(page),state,q:query});
+        const res = await fetch('/api/office/payments' + (files ? '?'+params : ''), {
           cache: 'no-store',
           signal,
         });
         if (!res.ok) throw Error();
         const items = await res.json();
         if (!signal.aborted) {
-          setList(items);
+          if(files){
+            if(page>1&&!items.items.length){setPage(Math.max(1,Math.ceil(items.total/25)));return}
+            setCounts(items.counts||{});
+            setTotal(items.total);
+          }
+          setList(files?items.items:items);
           setError(false);
         }
       } catch {
@@ -61,7 +75,7 @@ export function PaymentInbox({ tasks, openCase }: { tasks: Task[]; openCase: (id
         if (!signal.aborted) setLoading(false);
       }
     }
-    void load();
+    const start=window.setTimeout(load,query?280:0);
     const timer = window.setInterval(() => {
       if (!document.hidden) void load();
     }, 120000);
@@ -69,13 +83,19 @@ export function PaymentInbox({ tasks, openCase }: { tasks: Task[]; openCase: (id
     window.addEventListener('office-changed', load);
     return () => {
       controller?.abort();
+      clearTimeout(start);
       clearInterval(timer);
       window.removeEventListener('billing-refresh', load);
       window.removeEventListener('office-changed', load);
     };
-  }, [files]);
+  }, [files,page,state,query]);
   const cases = new Map(tasks.map((t) => [t.row.id, t.row]));
-  const term = normalize(search);
+  const term = files?'':normalize(search);
+  const likely=new Map<string,number>();
+  for(const t of tasks)if(!t.closed){
+    const key=phoneKey(t.row.phone);
+    likely.set(key,(likely.get(key)||0)+1);
+  }
   const rows = list
     .map((m) => {
       const target = m.caseId ? cases.get(m.caseId) : undefined;
@@ -88,7 +108,10 @@ export function PaymentInbox({ tasks, openCase }: { tasks: Task[]; openCase: (id
         receipts: m.kind === 'receipt',
         posted: !!entry,
         pending: !entry && !m.dismissed,
-        free: !m.caseId && !m.dismissed,
+        free: !row && !m.dismissed,
+        ready: !!row && !!m.amount && !entry && !m.dismissed,
+        unknown: !m.amount && !entry && !m.dismissed,
+        priority: (entry||m.dismissed)?0:(row?8:0)+(m.amount?4:0)+(m.reference?2:0)+(m.kind==='receipt'?1:0),
       };
     })
     .filter(
@@ -99,6 +122,7 @@ export function PaymentInbox({ tasks, openCase }: { tasks: Task[]; openCase: (id
         ).includes(term),
     );
   const visible = rows.filter((r) => tab === 'files' || tab === 'all' || r[tab]);
+  if(!files)visible.sort((a,b)=>b.priority-a.priority||Date.parse(b.m.at)-Date.parse(a.m.at));
   return (
     <section className="space-y-3 rounded-2xl border border-white/10 bg-[#0a172a] p-3 md:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -106,8 +130,8 @@ export function PaymentInbox({ tasks, openCase }: { tasks: Task[]; openCase: (id
           <h3 className="text-sm font-bold">واریزی‌های همهٔ گفتگوها</h3>
           <p className="text-white/60">
             {files
-              ? 'این فایل‌ها نتیجهٔ OCR ندارند. برای پردازش فایل‌های قدیمی، تاریخ شروع بررسی اسناد را در تنظیمات ببینید.'
-              : 'هر ردیف یک پیام است. فقط وصول تأییدشده در مانده حساب می‌شود.'}
+              ? 'آرشیو پیش از تاریخ شروع تحلیل جداست. فقط موارد ناموفق را در تنظیمات دفتر دوباره در صف بگذارید.'
+              : 'ابتدا موارد دارای پرونده، مبلغ و کد پیگیری نمایش داده می‌شوند. فقط وصول تأییدشده در مانده حساب می‌شود.'}
           </p>
         </div>
         <label className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#07111f] px-3">
@@ -116,8 +140,9 @@ export function PaymentInbox({ tasks, openCase }: { tasks: Task[]; openCase: (id
             aria-label="جستجوی واریزی‌ها"
             className="min-h-10 min-w-0 bg-transparent"
             placeholder="نام، شماره، مبلغ یا کد پیگیری"
-            value={search}
+            maxLength={150} value={search}
             onChange={(e) => {
+              if(files){setPage(1);setList([]);setLoading(true)}
               setSearch(e.target.value);
               more(25);
             }}
@@ -136,7 +161,7 @@ export function PaymentInbox({ tasks, openCase }: { tasks: Task[]; openCase: (id
             }
             onClick={() => {
               if (files !== (k === 'files')) {
-                setList([]);
+                setPage(1);chooseState('all');setSearch('');setList([]);
                 setLoading(true);
                 setError(false);
               }
@@ -147,11 +172,23 @@ export function PaymentInbox({ tasks, openCase }: { tasks: Task[]; openCase: (id
           >
             {tabs[k]}{' '}
             {list.length > 0 && (k === 'files') === files
-              ? fa(k === 'all' || k === 'files' ? rows.length : rows.filter((r) => r[k]).length)
+              ? fa(k === 'files'?total:k === 'all'?rows.length:rows.filter((r) => r[k]).length)
               : null}
           </button>
         ))}
       </div>
+      {files&&<div className="flex flex-wrap items-center gap-2">
+        <select aria-label="وضعیت پردازش فایل" className="max-w-full rounded-lg bg-slate-800 p-2" value={state}
+          onChange={e=>{chooseState(e.target.value);setPage(1);setList([]);setLoading(true);expand('')}}>
+          <option value="all">همه فایل‌ها</option>
+          {Object.entries(states).map(([k,label])=><option key={k} value={k}>{label} · {fa(counts[k]||0)}</option>)}
+        </select>
+        {total>25&&<>
+          <button className="p-2 text-gold disabled:opacity-40" disabled={loading||page===1} onClick={()=>{setList([]);setPage(page-1)}}>قبلی</button>
+          <span>صفحه {fa(page)} از {fa(Math.ceil(total/25))}</span>
+          <button className="p-2 text-gold disabled:opacity-40" disabled={loading||page*25>=total} onClick={()=>{setList([]);setPage(page+1)}}>بعدی</button>
+        </>}
+      </div>}
       {loading ? (
         <p role="status" className="text-sky-200">
           در حال بررسی گفتگوها…
@@ -195,7 +232,7 @@ export function PaymentInbox({ tasks, openCase }: { tasks: Task[]; openCase: (id
               </span>
               <span className="min-w-0">
                 <span className="text-sky-200">
-                  {kinds[m.kind]} · {new Date(m.at).toLocaleDateString('fa-IR', { timeZone: 'Asia/Muscat' })}
+                  {m.state?states[m.state]:kinds[m.kind]} · {new Date(m.at).toLocaleDateString('fa-IR', { timeZone: 'Asia/Muscat' })}
                 </span>
                 <span className="block truncate text-white/70">{m.summary || 'مشاهده پیام اصلی'}</span>
               </span>
@@ -214,7 +251,7 @@ export function PaymentInbox({ tasks, openCase }: { tasks: Task[]; openCase: (id
                     ? 'ثبت‌شده'
                     : m.dismissed
                       ? 'رد شده'
-                      : !m.caseId
+                      : !row
                         ? 'بدون پرونده'
                         : files
                           ? 'خوانده نشده'
@@ -244,7 +281,7 @@ export function PaymentInbox({ tasks, openCase }: { tasks: Task[]; openCase: (id
           </div>
           {expanded === m.id && (
             <div className="border-t border-white/10 p-2">
-              {!row && <p className="text-gold">برای اتصال پیام به پرونده، «تغییرات پرونده» را باز کنید.</p>}
+              {!row && <p className="text-gold">{fa(likely.get(m.chatKey)||0)} پرونده باز برای این شماره · برای تطبیق دستی، «تعیین پرونده» را باز کنید.</p>}
               <ReviewMessage chatKey={m.chatKey} id={m.id} />
             </div>
           )}

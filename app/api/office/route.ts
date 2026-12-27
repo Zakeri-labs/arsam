@@ -123,53 +123,49 @@ export async function GET(req: Request) {
       .eq('request_id', id)
       .eq('whatsapp_messages.chat_key', phoneKey(data.phone));
     if (links.error) return status(503);
-    const files = await Promise.all(
-      links.data.map(async (l) => {
-        const m = Array.isArray(l.whatsapp_messages) ? l.whatsapp_messages[0] : l.whatsapp_messages;
-        if (!m?.media_path) return null;
-        const signed = await supabase.storage.from(MEDIA_BUCKET).createSignedUrl(m.media_path, 300);
-        return {
-          id: l.message_id,
-          kind: m.kind,
-          at: m.sent_at,
-          origin: 'واتساپ',
-          download:['image','document'].includes(m.kind) ? '/api/office/files?'+new URLSearchParams({case:id,file:'wa-'+l.message_id}) : undefined,
-          name: m.media_name || m.kind,
-          url: signed.data?.signedUrl,
-          detail: m.voice_text || m.document_result?.summary,
-        };
-      }),
-    );
+    const media=links.data.flatMap(l=>{
+      const m=Array.isArray(l.whatsapp_messages)?l.whatsapp_messages[0]:l.whatsapp_messages;
+      return m?.media_path?[{...m,id:l.message_id}]:[];
+    });
     const uploads = await supabase
       .from('office_files')
       .select('id,path,name,created_at')
       .eq('request_id', id);
     if (uploads.error) return status(503);
-    const manual = await Promise.all(
-      uploads.data.map(async (f) => ({
-        id: f.id,
-        name: f.name,
-        origin: 'بارگذاری دفتر',
-        download:'/api/office/files?'+new URLSearchParams({case:id,file:'upload-'+f.id}),
-        at: f.created_at,
-        kind: f.path.endsWith('.pdf') ? 'document' : 'image',
-        url: (await supabase.storage.from(MEDIA_BUCKET).createSignedUrl(f.path, 300)).data?.signedUrl,
-      })),
-    );
-    const all = [...files.filter(f => f !== null), ...manual, ...attached];
+    const paths=[...new Set<string>([...media.map(m=>m.media_path),...uploads.data.map(f=>f.path)])];
+    const urls=new Map<string,string>();
+    for(let i=0;i<paths.length;i+=100){
+      const signed=await supabase.storage.from(MEDIA_BUCKET).createSignedUrls(paths.slice(i,i+100),300);
+      if(signed.error)return status(503);
+      for(const item of signed.data)if(item.path&&item.signedUrl)urls.set(item.path,item.signedUrl);
+    }
+    const files=media.map(m=>({
+      id:m.id,kind:m.kind,at:m.sent_at,origin:'واتساپ',
+      download:['image','document'].includes(m.kind)?'/api/office/files?'+new URLSearchParams({case:id,file:'wa-'+m.id}):undefined,
+      name:m.media_name||m.kind,url:urls.get(m.media_path),detail:m.voice_text||m.document_result?.summary,
+    }));
+    const manual=uploads.data.map(f=>({
+      id:f.id,name:f.name,origin:'بارگذاری دفتر',at:f.created_at,
+      download:'/api/office/files?'+new URLSearchParams({case:id,file:'upload-'+f.id}),
+      kind:f.path.endsWith('.pdf')?'document':'image',url:urls.get(f.path)
+    }));
+    const all=[...files,...manual,...attached];
     all.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
     return Response.json(all, { headers: { 'Cache-Control': 'no-store' } });
   }
-  const { rows, metrics, options } = await officeData();
-  const blocked = await getBlacklistKeys({ strict: true });
-  const pending = await supabase.from('office_links')
-    .select('message_id,request_id,whatsapp_messages!inner(chat_key,chat_phone,contact_name,sent_at,kind,from_me)')
-    .is('assigned_at',null).not('insight->>review','is',null)
-    .order('message_id').limit(100);
-  const review = pending.data?.flatMap(link=>{
-    const m = Array.isArray(link.whatsapp_messages) ? link.whatsapp_messages[0] : link.whatsapp_messages;
-    return !m || blocked.has(m.chat_key) ? [] : [{id:link.message_id,linked:!!link.request_id,...m}];
-  }).sort((a,b)=>Date.parse(b.sent_at)-Date.parse(a.sent_at)) ?? null;
+  const params=new URL(req.url).searchParams;
+  const page=Number(params.get('page')||1);
+  const filter=params.get('review')||'all';
+  if(!Number.isSafeInteger(page)||page<1||page>100000||!['all','linked','free','files','voice'].includes(filter))return status(400);
+  const fetchReview=()=>supabase.rpc('office_review_page',{page_in:page,filter_in:filter});
+  if(params.get('view')==='review'){
+    const result=await fetchReview();
+    return result.error?status(503):Response.json(result.data,{headers:{'Cache-Control':'private, no-store'}});
+  }
+  const [{rows,metrics,options},blocked,pending]=await Promise.all([
+    officeData(),getBlacklistKeys({strict:true}),params.has('compact')?{error:null,data:null}:fetchReview()
+  ]);
+  const review=pending.error?null:pending.data?.items??null;
   const calls = await supabase
     .from('office_calls')
     .select('id,phone,occurred_at,resolved_at')
@@ -178,9 +174,17 @@ export async function GET(req: Request) {
   if (calls.error) return status(503);
   return Response.json(
     {
-      rows,
+      rows:params.has('compact')?rows.map(r=>({
+        ...r,linkCount:r.office_links.length,
+        office_links:r.office_links.filter(l=>l.dismissed||l.proposal),
+        office_work:r.office_work?{
+          ...r.office_work,summary:'',workflow:{deadline:r.office_work.workflow?.deadline},
+          steps:r.office_work.steps.map(({title,start,due,done})=>({title,start,due,done}))
+        }:null
+      })):rows,
       metrics,
       review,
+      reviewTotal:pending.data?.total??0,
       missed: calls.data.filter((c) => !isBlacklisted(blocked, c.phone)),
       idleHours: options.idleHours,
       capacity: options.capacity,

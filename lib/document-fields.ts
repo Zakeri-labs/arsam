@@ -14,7 +14,7 @@ export const documentLabels = {
 
 const kinds = Object.keys(documentKinds) as [keyof typeof documentKinds, ...(keyof typeof documentKinds)[]];
 const fields = Object.keys(documentLabels) as (keyof typeof documentLabels)[];
-const nullable = z.string().trim().min(1).max(300).nullable();
+const nullable = z.string().trim().max(300).nullable().transform(value=>value||null);
 export const documentSchema = z.object({
   kind: z.enum(kinds),
   summary: z.string().trim().min(1).max(800),

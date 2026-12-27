@@ -290,7 +290,7 @@ a[href*="v0.dev"],
 }
 @media (prefers-reduced-motion: no-preference) {
   :is([data-deadline="late"], [data-deadline="critical"]):not(:hover):not(:focus-within) {
-    animation: overdue-nudge 9s ease-in-out infinite;
+    animation: overdue-nudge 9s ease-in-out 1;
   }
 }
 

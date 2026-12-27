@@ -3,7 +3,7 @@ import { FileText, ImageIcon, Mic, Video, RefreshCw, Plus, MessageCircle } from 
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
-import { type CaseRow, money, invoiceAdvance } from '@/lib/office';
+import { officeSearch, type CaseRow, money, invoiceAdvance } from '@/lib/office';
 
 export type Media = {
   id: string;
@@ -17,6 +17,13 @@ export type Media = {
 };
 export function Files({ id, files, reload }: { id: string; files: Media[]; reload: () => void }) {
   const [busy, setBusy] = useState(false);
+  const [query,search]=useState('');
+  const [kind,choose]=useState('');
+  const [day,setDay]=useState('');
+  const [limit,more]=useState(20);
+  const visible=files.filter(f=>(!kind||kind===f.kind)&&
+    (!day||new Date(Date.parse(f.at)+14400000).toISOString().slice(0,10)===day)&&
+    officeSearch([f.name,f.detail,f.origin].join(' ')).includes(officeSearch(query)));
   async function upload(file: File) {
     if (file.size > 4194304) return toast.error('حداکثر حجم ۴ مگابایت است');
     const form = new FormData();
@@ -43,7 +50,15 @@ export function Files({ id, files, reload }: { id: string; files: Media[]; reloa
         </button>
       </div>
       {!files.length && <p className="text-white/60">فایلی ثبت نشده است.</p>}
-      {files.map((f) => {
+      {!!files.length&&<div className="grid gap-2">
+        <input aria-label="جستجوی فایل" placeholder="نام، شرح یا منبع فایل" className="min-w-0 rounded-lg bg-slate-800 p-2" value={query} onChange={e=>{search(e.target.value);more(20)}}/>
+        <select aria-label="نوع فایل" className="min-w-0 rounded-lg bg-slate-800 p-2" value={kind} onChange={e=>{choose(e.target.value);more(20)}}>
+          <option value="">همه نوع‌ها</option><option value="image">تصویر</option><option value="document">سند</option><option value="voice">صدا</option><option value="video">ویدیو</option>
+        </select>
+        <input aria-label="تاریخ فایل" type="date" className="min-w-0 rounded-lg bg-slate-800 p-2" value={day} onChange={e=>{setDay(e.target.value);more(20)}}/>
+        <span>{visible.length.toLocaleString('fa-IR')} نتیجه</span>
+      </div>}
+      {visible.slice(0,limit).map((f) => {
         const Icon = f.kind === 'voice' ? Mic : f.kind === 'video' ? Video : f.kind === 'image' ? ImageIcon : FileText;
         const title = f.name === f.kind ? ({voice:'پیام صوتی', image:'تصویر', document:'سند', video:'ویدیو'}[f.kind] || 'پیوست') : f.name;
         return <details key={f.id} className="break-words rounded-xl border border-white/5 bg-slate-950/50 px-2 py-2">
@@ -76,6 +91,7 @@ export function Files({ id, files, reload }: { id: string; files: Media[]; reloa
           )}
         </details>;
       })}
+      {visible.length>limit&&<button type="button" className="w-full p-3 text-gold" onClick={()=>more(n=>n+20)}>نمایش فایل‌های بیشتر</button>}
       <label className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-gold/40 py-2 text-gold focus-within:ring-2">
         <Plus size={15}/>{busy ? 'در حال ارسال…' : 'افزودن تصویر یا PDF'}
           <input
