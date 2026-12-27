@@ -25,9 +25,9 @@ export async function GET() {
     senderHealth(),
   ]);
   if (history.error || failed.error) return new Response(null, { status: 503 });
-  const ids = (failed.data || []).filter((x) => x.stage === 'analysis').map((x) => x.id);
+  const ids = (failed.data || []).map((x) => x.id);
   const reasons = ids.length
-    ? await supabase.from('whatsapp_messages').select('id,office_error').in('id', ids)
+    ? await supabase.from('whatsapp_messages').select('id,office_error,document_error,voice_error').in('id', ids)
     : null;
   return Response.json(
     {
@@ -38,7 +38,7 @@ export async function GET() {
       history: history.data,
       failed: failed.data?.map((f) => ({
         ...f,
-        reason: reasons?.data?.find((r) => r.id === f.id)?.office_error,
+        reason: reasons?.data?.find((r) => r.id === f.id)?.[f.stage==='voice'?'voice_error':f.stage==='document'?'document_error':'office_error'],
       })),
       count: failed.count,
     },

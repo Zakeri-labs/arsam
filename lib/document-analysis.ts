@@ -28,10 +28,15 @@ function mime(bytes: Buffer) {
 async function analyze(job: Claim, key: string, until: number, since: string) {
   if (!/^wa\/\d{4}-\d\d\/[\w-]+\.(jpe?g|png|webp|pdf)$/i.test(job.object_path)) return false;
   const file = await supabase.storage.from(MEDIA_BUCKET).download(job.object_path);
-  if (file.error || !file.data?.size || file.data.size > 10_000_000) return false;
+  const fail=async (reason:string)=>{
+    await supabase.from('whatsapp_messages').update({document_error:reason}).eq('document_claim',job.claim_id);
+    return false;
+  };
+  if(file.error||!file.data?.size)return fail('download');
+  if(file.data.size>16_000_000)return fail('size');
   const bytes = Buffer.from(await file.data.arrayBuffer());
   const type = mime(bytes);
-  if (!type) return false;
+  if (!type) return fail('format');
 
   // A deleted or newly blacklisted message must not be submitted after download.
   const current = await supabase.from('whatsapp_messages').select('id')
@@ -55,19 +60,18 @@ async function analyze(job: Claim, key: string, until: number, since: string) {
     }),
   });
   if (!response.ok) {
-    console.error('Document analysis HTTP status', response.status);
-    return false;
+    return fail('HTTP '+response.status);
   }
   const result = await response.json();
   await trackUsage('document', result.usage);
-  if (result.status !== 'completed' || !Array.isArray(result.output)) return false;
+  if (result.status !== 'completed' || !Array.isArray(result.output)) return fail('output');
   const message = result.output.find((item: { type: string }) => item.type === 'message');
   const part = message?.content?.find((item: { type: string }) => item.type === 'output_text');
-  if (typeof part?.text !== 'string') return false;
+  if (typeof part?.text !== 'string') return fail('output');
   const parsed = documentSchema.safeParse(JSON.parse(part.text));
-  if (!parsed.success) return false;
+  if (!parsed.success) return fail('schema');
   const saved = await supabase.from('whatsapp_messages')
-    .update({ document_result: parsed.data, document_claim: null, document_retry_at: null })
+    .update({ document_result: parsed.data, document_error:null, document_claim: null, document_retry_at: null })
     .eq('document_claim', job.claim_id).eq('media_path', job.object_path).is('document_result', null);
   return !saved.error;
 }

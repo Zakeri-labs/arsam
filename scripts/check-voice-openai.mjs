@@ -32,7 +32,7 @@ const fetchMock = async (url, options) => {
   return fail ? Response.json({}, { status: 429 }) : Response.json({ text: ' سلام ' });
 };
 new Function('exports', 'require', 'process', 'fetch', 'console', outputText)(
-  api, () => ({ supabase: db, MEDIA_BUCKET: 'whatsapp-media', activeStarts: async () => ({ voice: '2026-01-01' }) }),
+  api, () => ({ trackUsage:async()=>{},supabase: db, MEDIA_BUCKET: 'whatsapp-media', activeStarts: async () => ({ voice: '2026-01-01' }) }),
   { env }, fetchMock, { error() {} },
 );
 const run = () => api.drainVoices(Date.now() + 50000);
@@ -46,7 +46,8 @@ assert.equal(payload.url, 'https://api.openai.com/v1/audio/transcriptions');
 assert.equal(payload.options.headers.Authorization, 'Bearer test-only');
 assert.equal(payload.options.body.get('model'), 'gpt-transcribe');
 assert.equal(payload.options.body.get('file').name, 'voice.ogg');
-assert.equal(payload.options.body.get('language'), 'fa');
+assert.deepEqual(payload.options.body.getAll('languages[]'), ['fa']);
+assert.equal(payload.options.body.has('prompt'),false);
 assert.equal(saved.voice_text, 'سلام');
 saved = null;
 existing = false;
@@ -58,6 +59,6 @@ fail = true;
 next = { ...job, requested_language: 'auto' };
 assert.equal(await run(), false);
 assert.equal(payload.options.body.has('language'), false);
-assert.equal(saved, null);
+assert.deepEqual(saved,{voice_error:'HTTP 429'});
 assert.equal(calls, 2);
 console.log('OpenAI voice request, deletion, retry and persistence checks passed');
