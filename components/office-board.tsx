@@ -1,4 +1,5 @@
 'use client';
+import { OfficeSeenFilter, type SeenFilter } from './office-seen-filter';
 import { Tracking } from './office-tracking';
 import { CaseStage } from './case-replies';
 
@@ -24,6 +25,7 @@ import { CaseWorkspace,allowCaseExit } from './case-workspace';
 import { phoneKey } from '@/lib/phone-key';
 
 type Dashboard = {
+  alertTrackingAvailable?: boolean;
   trackingAvailable?: boolean;
   casesPerDay: number;
   missed: MissedCall[];
@@ -340,7 +342,7 @@ export default function OfficeBoard({
   const [unlinkedLimit,setUnlinkedLimit]=useState(15);
   const [tab, setTab] = useState('today');
   const [opened, setOpened] = useState('');
-  const [seenFilter, setSeenFilter] = useState<'seen' | 'unseen' | null>('unseen');
+  const [seenFilter, setSeenFilter] = useState<SeenFilter>('unseen');
   const [limit, setLimit] = useState(25);
   const [search, setSearch] = useState('');
   const request=useRef<AbortController|null>(null);
@@ -348,7 +350,7 @@ export default function OfficeBoard({
     request.current?.abort();
     const {signal}=request.current=new AbortController();
     try {
-      const res = await fetch('/api/office?compact=1', { cache: 'no-store',signal });
+      const res = await fetch(alerts ? '/api/office?compact=1&alerts=1' : '/api/office?compact=1', { cache: 'no-store',signal });
       if (!res.ok) throw new Error();
       const next=await res.json();
       if(signal.aborted)return;
@@ -357,7 +359,7 @@ export default function OfficeBoard({
     } catch {
       if(!signal.aborted)setFailed(true);
     }
-  }, []);
+  }, [alerts]);
   useEffect(() => {
     void load();
     const id = setInterval(() => {
@@ -451,7 +453,7 @@ export default function OfficeBoard({
           </Dialog.Portal>
         </Dialog.Root>
       )}
-      {alerts ? <OfficeAlerts tasks={tasks} opened={opened} open={setOpened} failed={failed} refresh={load}/> : <>
+      {alerts ? <OfficeAlerts tracking={!!data.alertTrackingAvailable} tasks={tasks} opened={opened} open={setOpened} failed={failed} refresh={load}/> : <>
       <div className="flex flex-wrap items-center gap-3">
         {failed && <span role="alert" className="text-xs text-amber-200">به‌روزرسانی ناموفق بود. اطلاعات قبلی نمایش داده می‌شود.</span>}
         <h2 className="font-black">{('درخواست‌ها به ترتیب اولویت (' + digits(visible.length) + ')')}</h2>
@@ -537,26 +539,8 @@ export default function OfficeBoard({
               {unmatched.length>unlinkedLimit && <button className="p-3 text-gold" onClick={()=>setUnlinkedLimit(n=>n+25)}>نمایش بیشتر</button>}
             </details>
           )}
-          {tracking && (
-            <div role="group" aria-label="وضعیت مشاهده" className="flex flex-wrap items-center gap-2 text-xs">
-              {([
-                ['unseen', 'مشاهده‌نشده‌ها', filtered.length - seenCount],
-                ['seen', 'مشاهده‌شده‌ها', seenCount],
-              ] as const).map(([id, label, count]) => (
-                <button key={id} type="button" aria-pressed={seenFilter === id}
-                  title={seenFilter === id ? 'نمایش هر دو گروه' : label}
-                  onClick={() => {
-                    setSeenFilter(seenFilter === id ? null : id);
-                    setLimit(25);
-                  }}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-white/5 px-2.5 py-1.5 font-bold text-slate-200 transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-gold aria-pressed:bg-gold aria-pressed:text-[#07111f] sm:px-3">
-                  {label}
-                  <span className={ 'min-w-5 rounded-full px-1.5 py-0.5 text-center tabular-nums ' +
-                    (seenFilter === id ? 'bg-black/10' : 'bg-gold/10 text-gold')}>{digits(count)}</span>
-                </button>
-              ))}
-            </div>
-          )}
+          {tracking && <OfficeSeenFilter seenFilter={seenFilter} total={filtered.length} seenCount={seenCount}
+            onChange={value => { setSeenFilter(value); setLimit(25); }}/>}
           {!visible.length && <p className="py-3 text-xs text-white/60">
             {tracking && seenFilter && filtered.length
               ? (seenFilter === 'seen' ? 'پروندهٔ مشاهده‌شده‌ای در این فهرست نیست.' : 'همهٔ پرونده‌های این فهرست مشاهده شده‌اند.')
