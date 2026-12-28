@@ -54,7 +54,8 @@ function timing(days: number | null) {
   return days === 0 ? 'امروز آخرین روز' : digits(days) + ' روز مانده';
 }
 
-function PriorityRow({ task, rank, known, open, expanded }: {
+function PriorityRow({ task, rank, known, open, expanded, refresh }: {
+  refresh?: () => Promise<void>;
   expanded?:boolean;
   task: Task; rank: number; known: boolean; open: () => void;
 }) {
@@ -66,33 +67,39 @@ function PriorityRow({ task, rank, known, open, expanded }: {
   const amount = (paid / 1000).toLocaleString('fa-IR', { maximumFractionDigits: 3 });
   return (
     <article data-deadline={urgent ? deadlineState(days,expanded):undefined} id={'case-' + row.id} dir="rtl"
-      className={'@container flex items-center rounded-2xl border border-white/5 border-r-[5px] bg-[#0a172a] transition-colors hover:bg-[#10213a] focus-within:ring-2 focus-within:ring-gold/70 ' + priorityStyles[color]}>
+      className={'@container flex flex-wrap items-center rounded-2xl border border-white/10 border-r-[5px] bg-[#0a172a] transition-colors hover:bg-[#10213a] focus-within:ring-2 focus-within:ring-gold/70 ' + priorityStyles[color]}>
       <button type="button" aria-haspopup="dialog" onClick={open}
         className="flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2 py-3 text-right focus-visible:outline-2 focus-visible:outline-gold @[670px]:min-h-[76px] @[670px]:gap-4 @[670px]:px-4">
         <span className="grid size-7 shrink-0 place-items-center rounded-full border border-current text-sm font-black tabular-nums @[670px]:size-9">
           <span className="sr-only">اولویت</span>{digits(rank)}
         </span>
-        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5 @[670px]:grid @[670px]:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_minmax(120px,1fr)_minmax(125px,1fr)] @[670px]:gap-3">
-          <span className="flex w-full min-w-0 flex-wrap items-center gap-x-2 @[670px]:block">
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5 @[940px]:grid @[940px]:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_minmax(120px,1fr)_minmax(125px,1fr)] @[940px]:gap-3">
+          <span className="flex w-full min-w-0 flex-wrap items-center gap-x-2 @[940px]:block">
             <b className="block truncate text-sm font-black text-white" title={row.name}>{row.name || <bdi>{row.phone}</bdi>}</b>
             <small className="block text-xs text-slate-300">{known ? 'مشتری قدیمی' : 'مشتری تازه'}</small>
             {task.needsDecision && <small className="block font-semibold text-slate-300">نیازمند تصمیم</small>}
             {task.reply && <small className="block text-gold">بی‌پاسخ</small>}
           </span>
-          <span title={row.service_title} className="w-full text-xs font-bold leading-5 text-blue-300 [overflow-wrap:anywhere] @[670px]:line-clamp-2">{row.service_title}</span>
-          <span className={badge+' @[670px]:justify-self-center '+(urgent?'border-[#ff8276]/40 bg-[#ff8276]/10 text-[#ff9489]':high && days!==null?'border-gold/40 bg-gold/10 text-gold':muted)}>
+          <span title={row.service_title} className="w-full text-xs font-bold leading-5 text-blue-300 [overflow-wrap:anywhere] @[940px]:line-clamp-2">{row.service_title}</span>
+          <span className={badge+' @[940px]:justify-self-center '+(urgent?'border-[#ff8276]/40 bg-[#ff8276]/10 text-[#ff9489]':high && days!==null?'border-gold/40 bg-gold/10 text-gold':muted)}>
             <Clock size={13} aria-hidden className="shrink-0"/>{timing(days)}
           </span>
-          <span className={badge+' @[670px]:justify-self-center '+(paid>0?'border-emerald-400/35 bg-emerald-400/10 text-emerald-300':high?'border-gold/40 bg-gold/10 text-gold':muted)}>
+          <span className={badge+' @[940px]:justify-self-center '+(paid>0?'border-emerald-400/35 bg-emerald-400/10 text-emerald-300':high?'border-gold/40 bg-gold/10 text-gold':muted)}>
             <CircleDollarSign size={13} aria-hidden className="shrink-0"/>
             {paid>0 ? amount+' ریال رسیده' : high ? 'ارزش بالا' : row.office_work?.worth==='free' ? 'مشاوره رایگان' : row.office_work?.worth==='paid_service' ? 'خدمت پولی' : 'کار معمولی'}
           </span>
         </span>
       </button>
-      {phone && <a href={'tel:'+phone} aria-label={'تماس با '+row.name}
-        className="ms-1 me-2 inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-gold/75 px-2.5 text-xs font-bold text-gold hover:bg-gold/10 focus-visible:outline-2 focus-visible:outline-gold @[670px]:me-4 @[670px]:min-w-24">
-        <Phone size={15} aria-hidden/><span className="hidden @[400px]:inline">تماس</span>
-      </a>}
+      <div role="group" aria-label={'اقدام‌های ' + row.name}
+        className={refresh
+          ? 'flex w-full items-center gap-1.5 px-2 pb-2 text-xs font-bold @[640px]:w-auto @[640px]:gap-2 @[640px]:py-2 @[640px]:pe-4'
+          : 'me-2 flex text-xs font-bold @[670px]:me-4'}>
+        {refresh && <Tracking row={row} refresh={refresh}/>}
+        {phone && <a href={'tel:'+phone} aria-label={'تماس با '+row.name}
+          className="inline-flex min-h-11 min-w-11 flex-1 items-center justify-center gap-1.5 rounded-full border border-gold/60 bg-gold/10 px-2 text-gold transition-colors hover:bg-gold hover:text-[#07111f] focus-visible:outline-2 focus-visible:outline-gold @[640px]:min-h-10 @[640px]:min-w-20">
+          <Phone size={16} aria-hidden/><span className="hidden @[284px]:inline">تماس</span>
+        </a>}
+      </div>
     </article>
   );
 }
@@ -568,11 +575,9 @@ export default function OfficeBoard({
           {shown.map((task, index) => {
             const { row } = task;
             const known = (earliest.get(phoneKey(row.phone)) ?? Infinity) < Date.parse(row.created_at);
-            return <div key={row.id} className={tracking ? 'w-full rounded-2xl border border-white/10 bg-[#0a172a]' : ''}>
-              <PriorityRow expanded={!!selected} task={task} known={known}
-                rank={index < limit ? index + 1 : visible.indexOf(task) + 1} open={() => setOpened(row.id)}/>
-              {tracking && <Tracking row={row} refresh={load}/>}
-            </div>;
+            return <PriorityRow key={row.id} expanded={!!selected} task={task} known={known}
+              refresh={tracking ? load : undefined}
+              rank={index < limit ? index + 1 : visible.indexOf(task) + 1} open={() => setOpened(row.id)}/>;
           })}
           {visible.length > limit && <button className="p-3 text-xs text-gold" onClick={() => setLimit(limit + 25)}>نمایش بیشتر</button>}
         </>
