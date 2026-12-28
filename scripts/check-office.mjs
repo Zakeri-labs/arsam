@@ -258,6 +258,7 @@ assert.equal(board.tasks[0].balance, 1500000);
   assert.deepEqual([result.total,result.paid,result.balance],[2000000,500000,1500000]);
   assert.equal(prioritize([{...row,office_ledger:[],office_links:[{proposal:payment}]}],[],48,now).tasks[0].paid,0);
   const tables={
+    office_tracking:{},
     requests:{phone:'96891234567',created_at:'2026-12-10',description:'هزینه خدمت ۲۰۰۰ ریال'},
     office_links:{proposal:null,dismissed:false},
     whatsapp_messages:{body:'۳۰۰ ریال واریز کردم کد پیگیری TX-۱۲۳',kind:'text',from_me:false,sent_at:'2026-12-12'},
@@ -268,9 +269,11 @@ assert.equal(board.tasks[0].balance, 1500000);
     async range(){return {data:[{message_id:'text',...tables.office_links,whatsapp_messages:tables.whatsapp_messages}]}},
     async maybeSingle(){return {data:{...tables[name]}}},
     update(values){Object.assign(tables[name],values);return this},
+    async upsert(values){assert.equal(name,'office_tracking');Object.assign(tables[name],values);return {error:null}},
     async insert(values){assert.equal(name,'office_ledger');entries.push(values);return {error:null}},
   }}};
   const endpoint=route('app/api/office/route',{
+    '@/lib/office-tracking':route('lib/office-tracking',{'./supabase':{supabase:fake},'./office-timer':lib('office-timer')}),
     '@/lib/office-billing':billing,'@/lib/office':office,
     '@/lib/office-evidence':route('lib/office-evidence',{'./office':office,'./document-fields':lib('document-fields')}),
     '@/lib/document-fields':lib('document-fields'),'@/lib/phone-key':lib('phone-key'),
@@ -279,6 +282,23 @@ assert.equal(board.tasks[0].balance, 1500000);
     '@/lib/reports':{METHOD_LABELS:{bank_reza:'test'}},
     '@/lib/auth-check':{verifyAdminAuth:async()=>({authorized:true,user:{email:'tester'}})},
   });
+  const timer = lib('office-timer');
+  assert.equal(timer.timerInstant('2028-02-30T00:00'),null);
+  assert.equal(timer.muscatMinute(Date.parse('2026-12-31T20:01Z')),'2027-01-01T00:01');
+  assert.equal(timer.remaining(1),'00:00:01');
+  assert.equal(timer.remaining(0),'مهلت تایمر تمام شد');
+  const track=async(field,value)=>(await endpoint.POST(new Request('https://example.org/api/office',{
+    method:'POST',body:JSON.stringify({id:'test',action:'tracking',field,value})
+  }))).status;
+  assert.equal(await track('timer','2001-01-01T00:00'),400);
+  assert.equal(await track('seen','false'),400);
+  assert.equal(await track('timer','2099-01-01T00:00'),204);
+  assert.equal(await track('seen',true),204);
+  assert.equal(tables.office_tracking.timer_at,'2098-12-31T20:00:00.000Z');
+  assert.equal(await track('timer',null),204);
+  assert.ok(tables.office_tracking.seen_at);
+  assert.equal(await track('seen',false),204);
+  assert.equal(tables.office_tracking.seen_at,null);
   const bill=await endpoint.GET(new Request('https://example.org/api/office?case=test&view=billing'));
   assert.deepEqual((await bill.json()).map(s=>s.proposal.kind),['payment','charge']);
   assert.equal(tables.office_links.proposal,null);
@@ -444,6 +464,12 @@ try {
   await db.exec(
     'create table requests(id text primary key,name text, phone text,description text,service_title text,files jsonb,source text,queue_status text,created_at timestamptz)',
   );
+  const tracking = readFileSync(new URL('../supabase_migration_office_tracking.sql', import.meta.url), 'utf8');
+  await db.exec(tracking);
+  await db.exec(tracking);
+  await db.exec("insert into requests(id) values ('track-test'); insert into office_tracking(request_id,seen_at) values ('track-test',now()); delete from requests where id='track-test'");
+  assert.equal((await db.query('select * from office_tracking')).rows.length,0);
+  assert.equal((await db.query("select has_table_privilege('authenticated','office_tracking','select') as ok")).rows[0].ok,false);
   await db.exec(migration);
   await db.exec(migration);
   await db.exec(

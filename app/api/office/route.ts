@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { verifyAdminAuth } from '@/lib/auth-check';
 import { supabase } from '@/lib/supabase';
 import { getBlacklistKeys, isBlacklisted } from '@/lib/blacklist';
+import { attachTracking, updateTracking } from '@/lib/office-tracking';
 import { officeData } from '@/lib/office-data';
 import { invoiceAdvance, toBaisa, workSchema, type Work } from '@/lib/office';
 import { phoneKey } from '@/lib/phone-key';
@@ -165,6 +166,7 @@ export async function GET(req: Request) {
   const [{rows,metrics,options},blocked,pending]=await Promise.all([
     officeData(),getBlacklistKeys({strict:true}),params.has('compact')?{error:null,data:null}:fetchReview()
   ]);
+  const trackingAvailable = params.has('compact') ? await attachTracking(rows) : undefined;
   const review=pending.error?null:pending.data?.items??null;
   const calls = await supabase
     .from('office_calls')
@@ -174,6 +176,7 @@ export async function GET(req: Request) {
   if (calls.error) return status(503);
   return Response.json(
     {
+      trackingAvailable,
       rows:params.has('compact')?rows.map(r=>({
         ...r,linkCount:r.office_links.length,
         office_links:r.office_links.filter(l=>l.dismissed||l.proposal),
@@ -228,6 +231,7 @@ export async function POST(req: Request) {
   }
   const { data } = await supabase.from('requests').select('phone').eq('id', body.id).maybeSingle();
   if (!data || isBlacklisted(await getBlacklistKeys({ strict: true }), data.phone)) return status(404);
+  if (body.action === 'tracking') return status(await updateTracking(body.id, body.field, body.value));
   if(body.action==='reviewDocument'){
     if(!['confirmed','rejected'].includes(body.decision)||typeof body.source!=='string')return status(400);
     const link=await supabase.from('office_links').select('insight,whatsapp_messages!inner(document_result)')
