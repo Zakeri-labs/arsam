@@ -333,7 +333,7 @@ export default function OfficeBoard({
   const [unlinkedLimit,setUnlinkedLimit]=useState(15);
   const [tab, setTab] = useState('today');
   const [opened, setOpened] = useState('');
-  const [seenLimit,setSeenLimit] = useState(25);
+  const [seenFilter, setSeenFilter] = useState<'seen' | 'unseen' | null>('unseen');
   const [limit, setLimit] = useState(25);
   const [search, setSearch] = useState('');
   const request=useRef<AbortController|null>(null);
@@ -409,14 +409,16 @@ export default function OfficeBoard({
     {id:'reply',label:'پرونده بی‌پاسخ',match:(t:Task)=>t.reply},
   ];
   const active=filters.find(f=>f.id===focus);
-  const visible=active?matching.filter(active.match):matching;
-  const split = tab === 'today' && data.trackingAvailable;
-  const columns = split ? [
-    { title: 'مشاهده‌نشده‌ها', items: visible.filter(t => !t.row.tracking?.seen_at), count: limit, more: setLimit },
-    { title: 'مشاهده‌شده‌ها', items: visible.filter(t => t.row.tracking?.seen_at), count: seenLimit, more: setSeenLimit },
-  ] : [{ title: '', items: visible, count: limit, more: setLimit }];
-  const selected = visible.find(t=>t.row.id===opened);
-
+  const filtered = active ? matching.filter(active.match) : matching;
+  const tracking = tab === 'today' && data.trackingAvailable;
+  const seenCount = tracking ? filtered.filter(t => t.row.tracking?.seen_at).length : 0;
+  const visible = tracking && seenFilter
+    ? filtered.filter(t => !!t.row.tracking?.seen_at === (seenFilter === 'seen'))
+    : filtered;
+  // A colleague marking this case as seen must not dismiss an open editor.
+  const selected = tasks.find(t => t.row.id === opened);
+  const shown = visible.slice(0, limit);
+  if (selected && visible.includes(selected) && !shown.includes(selected)) shown.push(selected);
   return (
     <section className="space-y-3 text-white">
       {selected && (
@@ -449,7 +451,7 @@ export default function OfficeBoard({
         {tab !== 'report' && <div className="grid w-full grid-cols-2 gap-2 sm:grid-cols-4 sm:has-[button:nth-child(5)]:grid-cols-5">
           {filters.map(f=><button type="button" key={f.id} aria-pressed={focus===f.id}
             className="rounded-xl border border-white/15 p-3 text-sm text-white/85 aria-pressed:border-gold aria-pressed:text-gold"
-            onClick={()=>{setFocus(focus===f.id?'':f.id);setLimit(25);setSeenLimit(25)}}>
+            onClick={()=>{setFocus(focus===f.id?'':f.id);setLimit(25)}}>
             <b>{digits(matching.filter(f.match).length)}</b> {f.label}
           </button>)}
         </div>}
@@ -480,7 +482,7 @@ export default function OfficeBoard({
               if(!allowCaseExit())return;
               setOpened('');
               setFocus('');setTab(id);
-              setLimit(25);setSeenLimit(25);
+              setLimit(25);
             }}
           >
             {title}
@@ -528,7 +530,31 @@ export default function OfficeBoard({
               {unmatched.length>unlinkedLimit && <button className="p-3 text-gold" onClick={()=>setUnlinkedLimit(n=>n+25)}>نمایش بیشتر</button>}
             </details>
           )}
-          {visible.length === 0 && <p className="text-xs text-white/60">پرونده‌ای یافت نشد.</p>}
+          {tracking && (
+            <div role="group" aria-label="وضعیت مشاهده" className="flex flex-wrap items-center gap-2 text-xs">
+              {([
+                ['unseen', 'مشاهده‌نشده‌ها', filtered.length - seenCount],
+                ['seen', 'مشاهده‌شده‌ها', seenCount],
+              ] as const).map(([id, label, count]) => (
+                <button key={id} type="button" aria-pressed={seenFilter === id}
+                  title={seenFilter === id ? 'نمایش هر دو گروه' : label}
+                  onClick={() => {
+                    setSeenFilter(seenFilter === id ? null : id);
+                    setLimit(25);
+                  }}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-white/5 px-2.5 py-1.5 font-bold text-slate-200 transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-gold aria-pressed:bg-gold aria-pressed:text-[#07111f] sm:px-3">
+                  {label}
+                  <span className={ 'min-w-5 rounded-full px-1.5 py-0.5 text-center tabular-nums ' +
+                    (seenFilter === id ? 'bg-black/10' : 'bg-gold/10 text-gold')}>{digits(count)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {!visible.length && <p className="py-3 text-xs text-white/60">
+            {tracking && seenFilter && filtered.length
+              ? (seenFilter === 'seen' ? 'پروندهٔ مشاهده‌شده‌ای در این فهرست نیست.' : 'همهٔ پرونده‌های این فهرست مشاهده شده‌اند.')
+              : 'پرونده‌ای یافت نشد.'}
+          </p>}
           {tab === 'today' && data.trackingAvailable === false &&
             <p role="alert" className="text-sm text-amber-300">وضعیت مشاهده و تایمرها در دسترس نیست. فهرست کامل کارهای باز نمایش داده می‌شود.</p>}
           {!!visible.length && (
@@ -539,35 +565,16 @@ export default function OfficeBoard({
               <span className="flex items-center gap-1.5 text-emerald-300"><i className="size-2 rounded-sm bg-current"/>سبز، وجه رسیده</span>
             </div>
           )}
-          {split && <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-            <span>مشاهده و تایمر برای همهٔ همکاران مشترک است. کار مشاهده‌شده همچنان باز می‌ماند.</span>
-            <button type="button" className="min-h-10 rounded-lg border border-gold/40 px-3 text-gold md:hidden"
-              onClick={() => document.getElementById('office-seen')?.scrollIntoView({block:'start'})}>
-              مشاهده‌شده‌ها ({digits(columns[1].items.length)})
-            </button>
-          </div>}
-          <div className={split ? 'grid min-w-0 items-start gap-4 md:grid-cols-2' : ''}>
-            {columns.map(({title, items, count, more}, column) => {
-              const shown = items.slice(0, count);
-              if (selected && items.includes(selected) && !shown.includes(selected)) shown.push(selected);
-              return <div key={title} id={column === 1 ? 'office-seen' : undefined} className="min-w-0 scroll-mt-20 space-y-3">
-                {title && <h3 className="flex items-center justify-between rounded-xl bg-white/5 px-4 py-3 text-sm font-bold">
-                  {title}<span className="text-gold">{digits(items.length)}</span>
-                </h3>}
-                {title && !items.length && <p className="rounded-xl border border-dashed border-white/15 p-4 text-center text-xs text-slate-400">این ستون خالی است</p>}
-                {shown.map((task,index) => {
-                  const {row} = task;
-                  const known = (earliest.get(phoneKey(row.phone)) ?? Infinity) < Date.parse(row.created_at);
-                  return <div key={row.id} className={split ? 'rounded-2xl border border-white/10 bg-[#0a172a]' : ''}>
-                    <PriorityRow expanded={!!selected} task={task} known={known}
-                      rank={index<count ? index+1 : items.indexOf(task)+1} open={()=>setOpened(row.id)}/>
-                    {split && <Tracking row={row} refresh={load}/>}
-                  </div>;
-                })}
-                {items.length > count && <button className="p-3 text-xs text-gold" onClick={()=>more(count + 25)}>نمایش بیشتر</button>}
-              </div>;
-            })}
-          </div>
+          {shown.map((task, index) => {
+            const { row } = task;
+            const known = (earliest.get(phoneKey(row.phone)) ?? Infinity) < Date.parse(row.created_at);
+            return <div key={row.id} className={tracking ? 'w-full rounded-2xl border border-white/10 bg-[#0a172a]' : ''}>
+              <PriorityRow expanded={!!selected} task={task} known={known}
+                rank={index < limit ? index + 1 : visible.indexOf(task) + 1} open={() => setOpened(row.id)}/>
+              {tracking && <Tracking row={row} refresh={load}/>}
+            </div>;
+          })}
+          {visible.length > limit && <button className="p-3 text-xs text-gold" onClick={() => setLimit(limit + 25)}>نمایش بیشتر</button>}
         </>
       )}
       </>}
