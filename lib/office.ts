@@ -180,6 +180,7 @@ export type Work = z.infer<typeof workSchema> & {
 };
 export type MissedCall = { id: string; phone: string; occurred_at: string; resolved_at: string | null };
 export type CaseRow = {
+  seenAlerts?: string[];
   tracking?: { seen_at: string | null; timer_at: string | null };
   reply_stage?: import('./reply-policy').Stage;
   source?: string;

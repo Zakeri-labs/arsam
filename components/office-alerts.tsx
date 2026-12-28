@@ -1,6 +1,9 @@
 'use client';
 import { useState } from 'react';
-import { Bell, Phone, RefreshCw } from 'lucide-react';
+import { toast } from 'sonner';
+import { caseDeadlines } from '@/lib/office-deadlines';
+import { OfficeSeenFilter, type SeenFilter } from './office-seen-filter';
+import { Bell, Eye, Undo2, Phone, RefreshCw } from 'lucide-react';
 import { deadlineState, remaining, type prioritize } from '@/lib/office';
 import OfficeSettings from './office-settings';
 import { Deadline } from './office-message';
@@ -8,47 +11,60 @@ import { Deadline } from './office-message';
 type Task = ReturnType<typeof prioritize>['tasks'][number];
 const filters = { all: 'همه مهلت‌ها', late: 'عقب‌افتاده', today: 'امروز', soon: 'تا سه روز آینده' };
 export function OfficeAlerts({
+  tracking,
   tasks,
   opened,
   open,
   failed,
   refresh,
 }: {
+  tracking: boolean;
   tasks: Task[];
   opened: string;
   open: (id: string) => void;
   failed: boolean;
-  refresh: () => void;
+  refresh: () => Promise<void>;
 }) {
   const [filter, choose] = useState<keyof typeof filters>('all');
   const [limit, setLimit] = useState(20);
   const [focus, setFocus] = useState('');
+  const [seenFilter, setSeenFilter] = useState<SeenFilter>('unseen');
+  const [saving, setSaving] = useState('');
   const entries = tasks
-    .flatMap(({ row, closed }) => {
+    .flatMap(({row, closed}) => {
       if (closed) return [];
-      const work = row.office_work;
-      const steps = [...(work?.steps || [])];
-      const end = work?.workflow?.deadline;
-      if (end) steps.push({ title: 'مهلت نهایی پرونده', done: false, due: end } as (typeof steps)[number]);
-      return steps.flatMap((step, i) => {
-        if (step.done || !step.due) return [];
-        const days = remaining(step.due);
-        return [
-          {
-            row,
-            key: row.id + '-' + i,
-            title: step.title,
-            due: step.due,
-            days,
-            late: days < 0,
-            today: days === 0,
-            soon: days > 0 && days <= 3,
-          },
-        ];
+      const seen = new Set(row.seenAlerts);
+      return caseDeadlines(row.office_work).map(({title, due, key}) => {
+        const days = remaining(due);
+        return {
+          row, title, due, days, alertKey: key, key: JSON.stringify([row.id, key]),
+          seen: seen.has(key), late: days < 0, today: days === 0, soon: days > 0 && days <= 3,
+        };
       });
     })
     .sort((a, b) => a.days - b.days);
-  const visible = entries.filter((e) => filter === 'all' || e[filter]);
+  const period = entries.filter(e => filter === 'all' || e[filter]);
+  const visible = tracking && seenFilter ? period.filter(e => e.seen === (seenFilter === 'seen')) : period;
+
+  async function toggle(entry: typeof entries[number]) {
+    if (saving) return;
+    setSaving(entry.key);
+    try {
+      const res = await fetch('/api/office', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({action:'alertSeen', id:entry.row.id, key:entry.alertKey, seen:!entry.seen}),
+      });
+      if (res.status === 409) {
+        toast.error('مهلت تغییر کرده است. فهرست را دوباره بررسی کنید.');
+      } else if (!res.ok) throw new Error();
+      else toast.success(entry.seen ? 'هشدار به مشاهده‌نشده‌ها برگشت' : 'هشدار مشاهده شد');
+      await refresh();
+    } catch {
+      toast.error('وضعیت هشدار ذخیره نشد. دوباره تلاش کنید.');
+    } finally {
+      setSaving('');
+    }
+  }
   return (
     <div dir="rtl" className="grid items-start gap-4 text-xs leading-6 xl:grid-cols-[1.25fr_1fr]">
       <section className="min-w-0 space-y-3 rounded-2xl border border-white/10 bg-[#0b172a] p-4">
@@ -83,44 +99,60 @@ export function OfficeAlerts({
             </button>
           ))}
         </div>
-        <p className="text-sm text-white/75">{visible.length.toLocaleString('fa-IR')} مهلت در {new Set(visible.map(e=>e.row.id)).size.toLocaleString('fa-IR')} پرونده</p>
+        {tracking ? (
+          <OfficeSeenFilter seenFilter={seenFilter} total={period.length} seenCount={period.filter(e => e.seen).length}
+            onChange={value => { setSeenFilter(value); setLimit(20); }}/>
+        ) : <p role="alert" className="text-amber-200">وضعیت مشاهده در دسترس نیست. همهٔ مهلت‌ها نمایش داده می‌شوند.</p>}
+        <p className="text-sm text-white/75" aria-live="polite">{visible.length.toLocaleString('fa-IR')} مهلت در {new Set(visible.map(e=>e.row.id)).size.toLocaleString('fa-IR')} پرونده</p>
         {!visible.length && (
-          <p className="text-white/60">در این بازه مرحله یا پروندهٔ باز با مهلت مشخص ندارید.</p>
+          <p className="text-white/60">{!period.length ? 'در این بازه مهلت بازی ندارید.'
+            : seenFilter === 'seen' ? 'هنوز هشداری در این بازه مشاهده نشده است.' : 'همهٔ هشدارهای این بازه مشاهده شده‌اند.'}</p>
         )}
-        {visible.slice(0, limit).map(({ row, key, title, days, due }) => (
-          <article
-            key={key}
-            id={focus === key ? 'case-' + row.id : undefined}
-            data-deadline={deadlineState(days, !!opened)}
-            className="flex items-center gap-2 rounded-xl border border-white/10 border-r-4 bg-[#07111f] px-3"
-          >
-            <button
-              className="min-w-0 flex-1 py-3 text-right"
-              type="button"
-              aria-haspopup="dialog"
-              onClick={() => {
-                setFocus(key);
-                open(row.id);
-              }}
+        {visible.slice(0, limit).map(entry => {
+          const {row, key, title, days, due, seen} = entry;
+          return (
+            <article
+              key={key}
+              id={focus === key ? 'case-' + row.id : undefined}
+              data-deadline={deadlineState(days, !!opened)}
+              className="@container flex flex-wrap items-center gap-x-2 rounded-xl border border-white/10 border-r-4 bg-[#07111f] px-3"
             >
-              <b className="block break-words">
-                {row.name || row.phone} · {title}
-              </b>
-              <span className="block truncate text-white/70">{row.service_title}</span>
-              <Deadline compact due={due} />
-            </button>
-            {row.phone && (
-              <a
-                href={'tel:' + row.phone.replace(/[^0-9+]/g, '')}
-                className="inline-flex items-center gap-1 rounded-lg border border-gold/50 px-2 py-1 text-gold"
-                aria-label={'تماس با ' + row.name}
+              <button
+                className="min-w-0 flex-1 py-3 text-right"
+                type="button"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setFocus(key);
+                  open(row.id);
+                }}
               >
-                <Phone size={13} />
-                تماس
-              </a>
-            )}
-          </article>
-        ))}
+                <b className="block break-words">
+                  {row.name || row.phone} · {title}
+                </b>
+                <span className="block truncate text-white/70">{row.service_title}</span>
+                <Deadline compact due={due} />
+              </button>
+              <div className="flex w-full items-center gap-2 pb-2 @[420px]:w-auto @[420px]:py-2">
+                {tracking && <button type="button" disabled={!!saving} onClick={() => toggle(entry)}
+                  aria-busy={saving === key}
+                  className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-white/10 bg-white/5 px-3 font-bold hover:bg-white/10 disabled:opacity-60">
+                  {seen ? <Undo2 size={15} aria-hidden/> : <Eye size={15} aria-hidden/>}
+                  {seen ? 'بازگرداندن' : 'مشاهده شد'}
+                </button>}
+                {row.phone && (
+                  <a
+                    href={'tel:' + row.phone.replace(/[^0-9+]/g, '')}
+                    className="inline-flex min-h-10 items-center gap-1 rounded-full border border-gold/50 bg-gold/10 px-3 font-bold text-gold"
+                    aria-label={'تماس با ' + row.name}
+                  >
+                    <Phone size={13} />
+                    تماس
+                  </a>
+                )}
+              </div>
+            </article>
+          );
+        })}
         {visible.length > limit && (
           <button type="button" className="text-gold" onClick={() => setLimit(limit + 20)}>
             نمایش بیشتر

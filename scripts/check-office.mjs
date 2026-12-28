@@ -259,6 +259,8 @@ assert.equal(board.tasks[0].balance, 1500000);
   assert.equal(prioritize([{...row,office_ledger:[],office_links:[{proposal:payment}]}],[],48,now).tasks[0].paid,0);
   const tables={
     office_tracking:{},
+    office_work:{steps:[{title:'A',due:'2028-01-01',done:false},{title:'B',due:'2028-01-01',done:false}],workflow:{deadline:'2028-01-01'}},
+    office_alert_seen:{},
     requests:{phone:'96891234567',created_at:'2026-12-10',description:'هزینه خدمت ۲۰۰۰ ریال'},
     office_links:{proposal:null,dismissed:false},
     whatsapp_messages:{body:'۳۰۰ ریال واریز کردم کد پیگیری TX-۱۲۳',kind:'text',from_me:false,sent_at:'2026-12-12'},
@@ -269,19 +271,38 @@ assert.equal(board.tasks[0].balance, 1500000);
     async range(){return {data:[{message_id:'text',...tables.office_links,whatsapp_messages:tables.whatsapp_messages}]}},
     async maybeSingle(){return {data:{...tables[name]}}},
     update(values){Object.assign(tables[name],values);return this},
-    async upsert(values){assert.equal(name,'office_tracking');Object.assign(tables[name],values);return {error:null}},
+    async upsert(values){assert.ok(['office_tracking','office_alert_seen'].includes(name));Object.assign(tables[name],values);return {error:null}},
     async insert(values){assert.equal(name,'office_ledger');entries.push(values);return {error:null}},
   }}};
+  const {caseDeadlines} = lib('office-deadlines');
+  const actor = {email:'tester',role:'staff'};
   const endpoint=route('app/api/office/route',{
-    '@/lib/office-tracking':route('lib/office-tracking',{'./supabase':{supabase:fake},'./office-timer':lib('office-timer')}),
+    '@/lib/office-tracking':route('lib/office-tracking',{'./supabase':{supabase:fake},'./office-timer':lib('office-timer'),'./office-deadlines':{caseDeadlines}}),
     '@/lib/office-billing':billing,'@/lib/office':office,
     '@/lib/office-evidence':route('lib/office-evidence',{'./office':office,'./document-fields':lib('document-fields')}),
     '@/lib/document-fields':lib('document-fields'),'@/lib/phone-key':lib('phone-key'),
     '@/lib/supabase':{supabase:fake},'@/lib/office-data':{},'@/lib/storage':{},'@/lib/whatsapp':{},
     '@/lib/blacklist':{getBlacklistKeys:async()=>new Set(),isBlacklisted:()=>false},
     '@/lib/reports':{METHOD_LABELS:{bank_reza:'test'}},
-    '@/lib/auth-check':{verifyAdminAuth:async()=>({authorized:true,user:{email:'tester'}})},
+    '@/lib/auth-check':{verifyAdminAuth:async()=>({authorized:true,user:actor})},
   });
+  const work = tables.office_work;
+  const deadlines = caseDeadlines(work);
+  assert.equal(new Set(deadlines.map(d=>d.key)).size,3);
+  const key = deadlines[0].key;
+  assert.equal(caseDeadlines({steps:[...work.steps].reverse()})[1].key,key);
+  const duplicates = caseDeadlines({steps:[work.steps[0],work.steps[0]]});
+  assert.notEqual(duplicates[0].key,duplicates[1].key);
+  const mark = () => endpoint.POST(new Request('https://example.org/api/office',{method:'POST',
+    body:JSON.stringify({action:'alertSeen',id:'test',key,seen:true})}));
+  assert.equal((await mark()).status,403);
+  actor.role='superadmin';
+  assert.equal((await mark()).status,204);
+  assert.deepEqual(tables.office_alert_seen,{request_id:'test',alert_key:key});
+  assert.deepEqual(tables.office_tracking,{});
+  work.steps[0].due='2028-01-02';
+  assert.equal((await mark()).status,409);
+  assert.notEqual(caseDeadlines(work)[0].key,key);
   const timer = lib('office-timer');
   assert.equal(timer.timerInstant('2028-02-30T00:00'),null);
   assert.equal(timer.muscatMinute(Date.parse('2026-12-31T20:01Z')),'2027-01-01T00:01');
@@ -464,6 +485,14 @@ try {
   await db.exec(
     'create table requests(id text primary key,name text, phone text,description text,service_title text,files jsonb,source text,queue_status text,created_at timestamptz)',
   );
+  const alertMigration = readFileSync(new URL('../supabase_migration_office_alert_seen.sql', import.meta.url), 'utf8');
+  await db.exec(alertMigration);
+  await db.exec(alertMigration);
+  await db.exec("insert into requests(id) values ('alert-test'); insert into office_alert_seen(request_id,alert_key) values ('alert-test','A'),('alert-test','B'); delete from office_alert_seen where request_id='alert-test' and alert_key='A'");
+  assert.deepEqual((await db.query('select alert_key from office_alert_seen')).rows,[{alert_key:'B'}]);
+  assert.equal((await db.query("select has_table_privilege('authenticated','office_alert_seen','select') as ok")).rows[0].ok,false);
+  await db.exec("delete from requests where id='alert-test'");
+  assert.equal((await db.query('select * from office_alert_seen')).rows.length,0);
   const tracking = readFileSync(new URL('../supabase_migration_office_tracking.sql', import.meta.url), 'utf8');
   await db.exec(tracking);
   await db.exec(tracking);
