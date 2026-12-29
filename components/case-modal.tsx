@@ -7,6 +7,7 @@ import { CustomerThread } from './whatsapp-screen';
 import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { motion } from 'framer-motion';
+import CaseTasks from './case-tasks';
 import {
   FileText, Download, Upload, Phone, MessageSquare, Clock,
   CheckCircle2, AlertCircle, X, Save, Plus, Loader2, Sparkles,
@@ -333,6 +334,8 @@ export default function CaseModal({
             })}
           </div>
         </div>
+
+        <CaseTasks key={request.id} requestId={request.id} />
 
         {/* Case Timeline / Description Notes */}
         <div className="space-y-2 bg-[#0f1e37] p-4 rounded-2xl border border-white/10">
